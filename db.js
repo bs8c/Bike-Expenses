@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, addDoc, updateDoc, deleteDoc,
-  onSnapshot, writeBatch, getDocs, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc,
+  onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCOLM3lUZmv2WN5aC_yjAFvP9-GKtz6H0A',
@@ -17,48 +17,88 @@ export const auth = getAuth(app);
 const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 
 export const signIn = () => signInWithPopup(auth, new GoogleAuthProvider());
-export const logOut = () => signOut(auth);
 export const onUser = cb => onAuthStateChanged(auth, cb);
 
 const uid = () => auth.currentUser.uid;
 const col = name => collection(db, 'users', uid(), name);
 const ref = (name, id) => doc(db, 'users', uid(), name, id);
 
-// Live data: calls cb(name, list, fromCache, hasPending) whenever anything changes (works offline)
+// ---------- Local copy + incremental sync ----------
+// The phone keeps its own copy of the data and only downloads entries changed since the last sync.
+// Every write stamps updatedAt; deletes are "soft" (deleted: true) so other devices see them too.
+const NAMES = ['vehicles', 'expenses', 'categories', 'reminders', 'shops'];
+const lsKey = (name, u = uid()) => `sync2:${u}:${name}`;
+function loadLocal(name) {
+  try { return JSON.parse(localStorage.getItem(lsKey(name))) || { since: null, docs: {} }; }
+  catch (e) { return { since: null, docs: {} }; }
+}
+function saveLocal(name, st) {
+  try { localStorage.setItem(lsKey(name), JSON.stringify(st)); } catch (e) { console.warn('Local copy could not be saved', e); }
+}
+export function clearLocal() {
+  const u = auth.currentUser && auth.currentUser.uid; if (!u) return;
+  NAMES.forEach(n => localStorage.removeItem(lsKey(n, u)));
+}
+export const logOut = () => { clearLocal(); return signOut(auth); };
+
+const newer = (ts, since) => !since || ts.seconds > since[0] || (ts.seconds === since[0] && ts.nanoseconds > since[1]);
+const backfilled = new Set();
+function backfill(name, refs) {
+  // One-time upgrade of older entries that have no updatedAt yet
+  if (backfilled.has(name)) return; backfilled.add(name);
+  for (let i = 0; i < refs.length; i += 400) {
+    const b = writeBatch(db);
+    refs.slice(i, i + 400).forEach(r => b.update(r, { updatedAt: serverTimestamp(), deleted: false }));
+    b.commit().catch(e => console.warn(e));
+  }
+}
+
+// Calls cb(name, list, fromCache, hasPending) with the full local list whenever anything changes (works offline)
 export function watch(cb) {
-  const stops = ['vehicles', 'expenses', 'categories', 'reminders', 'shops'].map(name =>
-    onSnapshot(col(name), { includeMetadataChanges: true }, snap =>
-      cb(name, snap.docs.map(d => ({ id: d.id, ...d.data() })), snap.metadata.fromCache, snap.metadata.hasPendingWrites)));
+  const stops = NAMES.map(name => {
+    const st = loadLocal(name);
+    const list = () => Object.entries(st.docs).filter(([, d]) => !d.deleted).map(([id, d]) => ({ id, ...d }));
+    cb(name, list(), true, false);
+    const q = st.since ? query(col(name), where('updatedAt', '>', new Timestamp(st.since[0], st.since[1]))) : col(name);
+    return onSnapshot(q, { includeMetadataChanges: true }, snap => {
+      const fromCache = snap.metadata.fromCache, missing = [];
+      snap.docs.forEach(d => {
+        const data = d.data({ serverTimestamps: 'estimate' }), ts = data.updatedAt;
+        delete data.updatedAt;
+        st.docs[d.id] = data;
+        if (d.metadata.hasPendingWrites || fromCache) return;
+        if (ts) { if (newer(ts, st.since)) st.since = [ts.seconds, ts.nanoseconds]; }
+        else missing.push(d.ref);
+      });
+      saveLocal(name, st);
+      if (missing.length) backfill(name, missing);
+      cb(name, list(), fromCache, snap.metadata.hasPendingWrites);
+    });
+  });
   stops.push(onSnapshot(doc(db, 'users', uid()), s => cb('settings', s.data() || {}, false, false)));
   return () => stops.forEach(s => s());
 }
 
-// Writes return at once offline; Firestore syncs them later
-export const add = (name, data) => addDoc(col(name), { ...data, createdAt: Date.now() });
-export const put = (name, id, data) => setDoc(ref(name, id), data, { merge: true });
-export const edit = (name, id, data) => updateDoc(ref(name, id), data);
-export const remove = (name, id) => deleteDoc(ref(name, id));
-export const saveSettings = data => setDoc(doc(db, 'users', uid()), data, { merge: true });
-
-// Delete a vehicle with all its expenses and reminders
-export async function removeVehicle(vehicleId) {
-  const batch = writeBatch(db);
-  for (const name of ['expenses', 'reminders']) {
-    const snap = await getDocs(query(col(name), where('vehicleId', '==', vehicleId)));
-    snap.forEach(d => batch.delete(d.ref));
-  }
-  batch.delete(ref('vehicles', vehicleId));
-  await batch.commit();
+// ---------- Writes (return at once, also offline; Firestore syncs them later) ----------
+const stamp = () => ({ updatedAt: serverTimestamp() });
+const warn = e => console.warn(e);
+export function add(name, data) {
+  const r = doc(col(name));
+  setDoc(r, { ...data, createdAt: Date.now(), deleted: false, ...stamp() }).catch(warn);
+  return r;
 }
+export const put = (name, id, data) => setDoc(ref(name, id), { ...data, deleted: false, ...stamp() }, { merge: true }).catch(warn);
+export const edit = (name, id, data) => updateDoc(ref(name, id), { ...data, ...stamp() }).catch(warn);
+export const remove = (name, id) => edit(name, id, { deleted: true });
+export const saveSettings = data => setDoc(doc(db, 'users', uid()), data, { merge: true }).catch(warn);
 
-// Rename a category on the category list and on all expenses
-export async function renameCategory(from, to) {
-  const batch = writeBatch(db);
-  for (const name of ['categories', 'expenses']) {
-    const snap = await getDocs(query(col(name), where('category', '==', from)));
-    snap.forEach(d => batch.update(d.ref, { category: to }));
+// Update many entries at once: items = [[collection, id, changes], ...]
+export function writeMany(items) {
+  for (let i = 0; i < items.length; i += 400) {
+    const b = writeBatch(db);
+    items.slice(i, i + 400).forEach(([n, id, data]) => b.update(ref(n, id), { ...data, ...stamp() }));
+    b.commit().catch(warn);
   }
-  await batch.commit();
 }
 
 // Exchange rate to MKD for a date; null when offline (filled in later)
