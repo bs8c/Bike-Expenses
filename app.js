@@ -111,7 +111,8 @@ function refresh() {
   else {
     const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0, min = kms.length ? Math.min(...kms) : 0;
     $('#odo').textContent = odo ? odo.toLocaleString() + ' km' : '–';
-    $('#perkm').textContent = odo > min ? (total / (odo - min)).toFixed(2) + ' MKD' : '–';
+    const fuelCost = ex.filter(e => e.category === 'Fuel').reduce((s, e) => s + (e.amountMkd || 0), 0);
+    $('#perkm').textContent = odo > min && fuelCost ? (fuelCost / (odo - min)).toFixed(2) + ' MKD' : '–';
     let start = null, lit = 0, L = 0, K = 0;
     ex.filter(e => e.category === 'Fuel' && +e.odometer).sort((a, b) => a.odometer - b.odometer).forEach(f => {
       if (start === null) { if (f.fullTank) start = +f.odometer; return; }
