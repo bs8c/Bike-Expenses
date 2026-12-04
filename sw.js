@@ -1,5 +1,5 @@
-const CACHE = 'bike-v4';
-const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'icon-512.png'];
+const CACHE = 'bike-v5';
+const FILES = ['./', 'index.html', 'app.js', 'db.js', 'manifest.json', 'icon.svg', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
   self.skipWaiting();
@@ -10,7 +10,7 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (e.request.method !== 'GET' || (url.origin !== location.origin && url.hostname !== 'www.gstatic.com')) return;
   e.respondWith(
     fetch(e.request).then(r => {
       const copy = r.clone();
