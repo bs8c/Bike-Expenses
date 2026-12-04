@@ -60,7 +60,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <label>Date<input type="date" name="date" required></label>
     <label>Odometer (km)<input type="number" name="odometer" inputmode="numeric"></label>
     <label>Category<select name="category" id="cat"></select></label>
-    <label>Subcategory<input name="subcategory" list="subs" autocomplete="off"><datalist id="subs"></datalist></label>
+    <label>Subcategory<select name="subcategory" id="sub"></select></label>
     <div id="fuel">
       <div class="row"><label>Liters<input type="number" step="0.01" name="liters" inputmode="decimal"></label>
       <label>Price per liter<input type="number" step="0.001" name="pricePerLiter" inputmode="decimal"></label></div>
@@ -74,7 +74,9 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <button>Save expense</button>
   </form>
 </section>
-<section id="history" hidden><select id="hperiod" class="period"></select><div id="list"></div></section>
+<section id="history" hidden><select id="hperiod" class="period"></select>
+  <div class="row"><select id="hcat" class="period"></select><select id="hsub" class="period"></select></div>
+  <p id="htotal" style="color:#aaa;margin:0 0 8px"></p><div id="list"></div></section>
 <section id="service" hidden>
   <div id="rlist"></div>
   <h3>Add a reminder</h3>
