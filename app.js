@@ -81,6 +81,16 @@ const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? ic
 const inView = x => current === 'all' || x.vehicleId === current;
 const kmOf = vid => Math.max(0, ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
+// ---------- Period filter ----------
+let period = localStorage.getItem('period') || 'all';
+function periodRange(p) {
+  if (p === 'all') return [null, null];
+  if (p[0] === 'y') return [p.slice(1) + '-01-01', p.slice(1) + '-12-31'];
+  const d = new Date(); d.setMonth(d.getMonth() - +p.slice(1));
+  return [d.toISOString().slice(0, 10), null];
+}
+['#period', '#hperiod'].forEach(s => $(s).onchange = e => { period = e.target.value; localStorage.setItem('period', period); refresh(); });
+
 function reminderStatus(r) {
   const odo = kmOf(r.vehicleId), out = [];
   if (r.everyKm && r.lastKm !== '' && r.lastKm != null) {
@@ -104,17 +114,30 @@ function refresh() {
   ['#fveh', '#rveh'].forEach(s => { const el = $(s), keep = el.value; el.innerHTML = vOpts;
     el.value = keep && S.vehicles.some(v => v.id === keep) ? keep : (current !== 'all' ? current : (S.vehicles[0] || {}).id || ''); });
 
-  const ex = S.expenses.filter(inView).sort((a, b) => (b.date + String(b.odometer).padStart(9, '0')).localeCompare(a.date + String(a.odometer).padStart(9, '0')));
+  const allEx = S.expenses.filter(inView);
+  const years = [...new Set([new Date().getFullYear(), ...allEx.map(e => +String(e.date).slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
+  const pOpts = [['m1', 'Last month'], ['m3', 'Last 3 months'], ['m6', 'Last 6 months'], ['m12', 'Last 12 months'], ...years.map(y => ['y' + y, String(y)]), ['all', 'All time']];
+  if (!pOpts.some(o => o[0] === period)) period = 'all';
+  ['#period', '#hperiod'].forEach(s => { $(s).innerHTML = pOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $(s).value = period; });
+  const [from, to] = periodRange(period);
+  const ex = allEx.filter(e => (!from || e.date >= from) && (!to || e.date <= to))
+    .sort((a, b) => (b.date + String(b.odometer).padStart(9, '0')).localeCompare(a.date + String(a.odometer).padStart(9, '0')));
   const total = ex.reduce((s, e) => s + (e.amountMkd || 0), 0);
   $('#total').textContent = money(total);
   if (current === 'all') { $('#odo').textContent = '–'; $('#perkm').textContent = '–'; $('#cons').textContent = '–'; }
   else {
-    const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0, min = kms.length ? Math.min(...kms) : 0;
-    $('#odo').textContent = odo ? odo.toLocaleString() + ' km' : '–';
+    const odoNow = Math.max(0, ...allEx.map(e => +e.odometer || 0));
+    $('#odo').textContent = odoNow ? odoNow.toLocaleString() + ' km' : '–';
+    const before = from ? allEx.filter(e => e.date < from && +e.odometer) : [];
+    const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0;
+    const min = before.length ? Math.max(...before.map(e => +e.odometer)) : (kms.length ? Math.min(...kms) : 0);
     const fuelCost = ex.filter(e => e.category === 'Fuel').reduce((s, e) => s + (e.amountMkd || 0), 0);
     $('#perkm').textContent = odo > min && fuelCost ? (fuelCost / (odo - min)).toFixed(2) + ' MKD' : '–';
     let start = null, lit = 0, L = 0, K = 0;
-    ex.filter(e => e.category === 'Fuel' && +e.odometer).sort((a, b) => a.odometer - b.odometer).forEach(f => {
+    const fuel = ex.filter(e => e.category === 'Fuel' && +e.odometer);
+    const prevFull = before.filter(e => e.category === 'Fuel' && e.fullTank).sort((a, b) => b.odometer - a.odometer)[0];
+    if (prevFull) fuel.push(prevFull);
+    fuel.sort((a, b) => a.odometer - b.odometer).forEach(f => {
       if (start === null) { if (f.fullTank) start = +f.odometer; return; }
       lit += +f.liters || 0;
       if (f.fullTank) { L += lit; K += f.odometer - start; start = +f.odometer; lit = 0; }
@@ -193,7 +216,7 @@ function initForm() {
   const f = $('#f'); if (!f.date.value) f.date.value = today();
   const vid = f.vehicleId.value; f.odometer.placeholder = vid && kmOf(vid) ? 'last: ' + kmOf(vid) : '';
   const keep = f.category.value, opts = cats().map(c => `<option>${esc(c)}</option>`).join('');
-  $('#cat').innerHTML = opts; $('#catfrom').innerHTML = opts; $('#cats').innerHTML = opts;
+  $('#cat').innerHTML = opts + '<option value="__new">＋ Add new category…</option>'; $('#catfrom').innerHTML = opts; $('#cats').innerHTML = opts;
   if (cats().includes(keep)) f.category.value = keep;
   if (!$('#cur').options.length) { $('#cur').innerHTML = DB.CURRENCIES.map(c => `<option>${c}</option>`).join(''); f.currency.value = 'MKD'; }
   $('#svc').innerHTML = '<option value="">None</option>' + S.reminders.filter(r => r.vehicleId === vid).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
@@ -207,10 +230,44 @@ function onCategory() {
   $('#subs').innerHTML = S.categories.filter(c => c.category === cat && c.subcategory).map(c => `<option>${esc(c.subcategory)}</option>`).join('');
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
-$('#cat').onchange = onCategory;
+function askText(title, placeholder) {
+  return new Promise(res => {
+    modal(`<p><b>${title}</b></p><input id="mtext" placeholder="${placeholder}" autocomplete="off">
+      <div class="row"><button class="ghost" id="mno">Cancel</button><button id="myes">Add</button></div>`);
+    $('#mtext').focus();
+    $('#mno').onclick = () => { closeModal(); res(null); };
+    $('#myes').onclick = () => { const v = $('#mtext').value.trim(); closeModal(); res(v || null); };
+  });
+}
+let lastCat = '';
+$('#cat').onchange = async () => {
+  const f = $('#f');
+  if (f.category.value === '__new') {
+    const name = await askText('New category', 'e.g. Tolls');
+    if (name) {
+      DB.put('categories', slug(name), { category: name, subcategory: '' });
+      if (!cats().includes(name)) S.categories.push({ category: name, subcategory: '' });
+      initForm(); f.category.value = name;
+    } else f.category.value = lastCat || cats()[0] || '';
+  }
+  lastCat = f.category.value; onCategory();
+};
 $('#fveh').onchange = initForm;
-const autoAmount = () => { const f = $('#f'); if (f.liters.value && f.pricePerLiter.value) f.amount.value = (f.liters.value * f.pricePerLiter.value).toFixed(2); };
-$('#f').liters.oninput = autoAmount; $('#f').pricePerLiter.oninput = autoAmount;
+// Fuel: fill in any two of amount, liters, price per liter and the third is calculated
+let fuelEdits = [];
+function fuelCalc(field) {
+  const f = $('#f');
+  fuelEdits = [field, ...fuelEdits.filter(k => k !== field)].slice(0, 2);
+  if (f.category.value !== 'Fuel' || fuelEdits.length < 2) return;
+  const has = k => +f[k].value > 0;
+  if (!fuelEdits.every(has)) return;
+  const other = ['amount', 'liters', 'pricePerLiter'].find(k => !fuelEdits.includes(k));
+  const A = +f.amount.value, L = +f.liters.value, P = +f.pricePerLiter.value;
+  if (other === 'amount') f.amount.value = (L * P).toFixed(2);
+  if (other === 'liters') f.liters.value = (A / P).toFixed(2);
+  if (other === 'pricePerLiter') f.pricePerLiter.value = (A / L).toFixed(3);
+}
+['amount', 'liters', 'pricePerLiter'].forEach(k => $('#f')[k].oninput = () => fuelCalc(k));
 
 $('#f').onsubmit = async e => {
   e.preventDefault();
@@ -228,7 +285,7 @@ $('#f').onsubmit = async e => {
     DB.put('categories', slug(x.category + '-' + x.subcategory), { category: x.category, subcategory: x.subcategory });
   if (x.serviceDone) DB.edit('reminders', x.serviceDone, { lastDate: x.date, lastKm: +x.odometer || null });
   const keep = { v: x.vehicleId, c: x.category, cur: x.currency };
-  f.reset(); f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
+  f.reset(); fuelEdits = []; f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
   show('home');
 };
 
