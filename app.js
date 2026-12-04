@@ -32,6 +32,9 @@ function typedConfirm(name) {
 // ---------- Sign in ----------
 $('#signin').onclick = () => DB.signIn().catch(e => alert('Sign-in failed: ' + e.message));
 $('#signout').onclick = async () => { if (await confirmBox('Sign out of this phone?', 'Sign out')) DB.logOut(); };
+$('#resync').onclick = async () => {
+  if (await confirmBox('Download all your data again on this phone? Only needed if something looks missing.', 'Re-sync')) { DB.clearLocal(); location.reload(); }
+};
 DB.onUser(user => {
   if (stop) { stop(); stop = null; }
   $('#login').hidden = !!user; $('#app').hidden = !user;
@@ -160,7 +163,7 @@ function refresh() {
   const due = rem.map(r => [r, reminderStatus(r), progress(r)]);
   $('#banner').innerHTML = !S.vehicles.length && loaded.vehicles ? '<div>Add your first vehicle under Settings → Garage.</div>'
     : !rem.length ? '<div class="red">No service reminders set. Add one under Service.</div>'
-    : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'}" data-rem="${r.id}" style="cursor:pointer"><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}<small style="float:right;opacity:.7">Tap to complete</small></div>`).join('');
+    : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'} rem" data-rem="${r.id}"><span><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</span><span class="tick" aria-label="Complete">✓</span></div>`).join('');
   document.querySelectorAll('[data-rem]').forEach(el => el.onclick = () => completeService(el.dataset.rem));
 
   // History filters: category and subcategory
@@ -174,7 +177,7 @@ function refresh() {
   const hex = ex.filter(e => (!hcat || e.category === hcat) && (!hsub || e.subcategory === hsub));
   $('#htotal').textContent = hex.length + (hex.length === 1 ? ' entry' : ' entries') + ' · ' + money(hex.reduce((s, e) => s + (e.amountMkd || 0), 0));
 
-  $('#list').innerHTML = hex.map(e =>`<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
+  $('#list').innerHTML = hex.map(e => `<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
     <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
     <small>${esc(e.date)}${e.odometer ? ' · ' + (+e.odometer).toLocaleString() + ' km' : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${current === 'all' ? ' · ' + esc(vName(e.vehicleId)) : ''}
     ${e.currency !== 'MKD' ? ' · ' + (e.rate == null ? 'rate pending' : money(e.amountMkd)) : ''}</small>
@@ -205,7 +208,9 @@ function refresh() {
   });
   document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
     const v = S.vehicles.find(x => x.id === b.dataset.vdel);
-    if (await typedConfirm(v.name)) DB.removeVehicle(v.id).catch(e => alert('Needs internet: ' + e.message));
+    if (await typedConfirm(v.name)) DB.writeMany([['vehicles', v.id, { deleted: true }],
+      ...S.expenses.filter(x => x.vehicleId === v.id).map(x => ['expenses', x.id, { deleted: true }]),
+      ...S.reminders.filter(r => r.vehicleId === v.id).map(r => ['reminders', r.id, { deleted: true }])]);
   });
   initForm();
 }
@@ -314,7 +319,6 @@ $('#sub').onchange = async () => {
   lastSub = f.subcategory.value;
 };
 $('#fveh').onchange = initForm;
-
 // Fuel: fill in any two of amount, liters, price per liter and the third is calculated
 let fuelEdits = [];
 function fuelCalc(field) {
@@ -373,7 +377,8 @@ $('#frn').onsubmit = async e => {
   e.preventDefault(); const from = e.target.from.value, to = e.target.to.value.trim();
   if (!to || to === from) return;
   if (await confirmBox(`Rename category "${esc(from)}" to "${esc(to)}"? All its expenses move with it.`)) {
-    DB.renameCategory(from, to).catch(err => alert('Needs internet: ' + err.message)); e.target.reset();
+    DB.writeMany([...S.categories.filter(c => c.category === from).map(c => ['categories', c.id, { category: to }]),
+      ...S.expenses.filter(x => x.category === from).map(x => ['expenses', x.id, { category: to }])]); e.target.reset();
   }
 };
 $('#fe').onsubmit = async e => {
