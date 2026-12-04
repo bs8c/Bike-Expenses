@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bike Expenses</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#e8590c">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#121212;color:#eee;padding-bottom:70px}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#1e1e1e}
+h1{font-size:18px;margin:0}#sync{font-size:12px;color:#aaa}main{padding:12px 16px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.card{background:#1e1e1e;border-radius:10px;padding:10px}
+.card small{display:block;color:#aaa}.card b{font-size:18px}
+#banner div{background:#5c2b0c;border-left:4px solid #e8590c;padding:8px 10px;border-radius:6px;margin-bottom:8px}
+.bar{background:#333;border-radius:4px;height:8px;margin:2px 0 8px}.bar i{display:block;height:8px;background:#e8590c;border-radius:4px}
+label{display:block;margin:8px 0;font-size:13px;color:#bbb}
+input,select,textarea,button{width:100%;padding:10px;margin-top:4px;border-radius:8px;border:1px solid #333;background:#1e1e1e;color:#eee;font-size:16px}
+button{background:#e8590c;border:0;font-weight:600;margin-top:10px}.row{display:flex;gap:8px}.row>*{flex:1}
+.chk{display:flex;align-items:center;gap:8px}.chk input{width:auto}
+.item{background:#1e1e1e;border-radius:8px;padding:8px 10px;margin-bottom:6px}.item small{color:#aaa}.pending{border-left:3px solid #f2c94c}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#1e1e1e}
+nav button{background:none;margin:0;border-radius:0;font-size:13px;color:#aaa;font-weight:400}nav button.on{color:#e8590c;font-weight:700}
+details{margin-top:16px}summary{color:#e8590c}
+</style>
+</head>
+<body>
+<header><h1>Bike Expenses</h1><span id="sync"></span></header>
+<main>
+<section id="home">
+  <div id="banner"></div>
+  <div class="cards">
+    <div class="card"><small>Total spent</small><b id="total"></b></div>
+    <div class="card"><small>Cost per km</small><b id="perkm"></b></div>
+    <div class="card"><small>Fuel L/100 km</small><b id="cons"></b></div>
+    <div class="card"><small>Odometer</small><b id="odo"></b></div>
+  </div>
+  <h3>By category</h3><div id="bycat"></div>
+</section>
+<section id="add" hidden>
+  <form id="f">
+    <label>Date<input type="date" name="date" required></label>
+    <label>Odometer (km)<input type="number" name="odometer" inputmode="numeric"></label>
+    <label>Category<select name="category" id="cat"></select></label>
+    <label>Subcategory<input name="subcategory" list="subs" autocomplete="off"><datalist id="subs"></datalist></label>
+    <div id="fuel">
+      <div class="row"><label>Liters<input type="number" step="0.01" name="liters" inputmode="decimal"></label>
+      <label>Price per liter<input type="number" step="0.001" name="pricePerLiter" inputmode="decimal"></label></div>
+      <label class="chk"><input type="checkbox" name="fullTank" checked> Full tank</label>
+    </div>
+    <div class="row"><label>Amount<input type="number" step="0.01" name="amount" required inputmode="decimal"></label>
+    <label>Currency<select name="currency" id="cur"></select></label></div>
+    <label>Shop / station<input name="shop" list="shops" autocomplete="off"><datalist id="shops"></datalist></label>
+    <label>Completes a service reminder<select name="serviceDone" id="svc"></select></label>
+    <label>Note<textarea name="note" rows="2"></textarea></label>
+    <button>Save expense</button>
+  </form>
+  <details><summary>Add or rename categories</summary>
+    <form id="fc"><input name="category" placeholder="Category" list="cats" required><datalist id="cats"></datalist>
+      <input name="subcategory" placeholder="Subcategory (optional)"><button>Add</button></form>
+    <form id="frn"><select name="from" id="catfrom"></select><input name="to" placeholder="New name" required><button>Rename</button></form>
+  </details>
+</section>
+<section id="history" hidden><div id="list"></div></section>
+<section id="reminders" hidden>
+  <div id="rlist"></div>
+  <h3>Add or edit a reminder</h3>
+  <form id="fr">
+    <input name="name" placeholder="Name, e.g. Oil change" required>
+    <div class="row"><input type="number" name="everyKm" placeholder="Every km"><input type="number" name="everyMonths" placeholder="Every months"></div>
+    <label>Last done<div class="row"><input type="date" name="lastDate"><input type="number" name="lastKm" placeholder="at km"></div></label>
+    <button>Save reminder</button>
+  </form>
+</section>
+<section id="settings" hidden>
+  <form id="fs"><label>Script URL<input name="url" required></label><label>App key<input name="key" required></label><button>Connect</button></form>
+  <form id="fe"><label>Reminder email<input type="email" name="email"></label><label>Bike name<input name="bike"></label><button>Save settings</button></form>
+  <button id="refresh">Sync now</button>
+</section>
+</main>
+<nav><button data-s="home">Home</button><button data-s="add">Add</button><button data-s="history">History</button><button data-s="reminders">Service</button><button data-s="settings">Settings</button></nav>
+<script src="app.js"></script>
+</body>
+</html>
