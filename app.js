@@ -179,6 +179,14 @@ $('#fs').onsubmit = e => {
 };
 $('#refresh').onclick = sync;
 
+// ---------- Connect from QR link (?url=...&key=...) ----------
+const qp = new URLSearchParams(location.search);
+if (qp.get('url') && qp.get('key')) {
+  cfg = { url: qp.get('url'), key: qp.get('key') };
+  LS.set('cfg', cfg);
+  history.replaceState(null, '', location.pathname);
+}
+
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 window.addEventListener('online', sync);
