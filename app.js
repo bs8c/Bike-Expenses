@@ -127,10 +127,14 @@ function refresh() {
     `<div>${esc(c)} <small style="float:right">${money(v)}</small><div class="bar"><i style="width:${v / max * 100}%"></i></div></div>`).join('') || '<small>No expenses yet.</small>';
 
   const rem = S.reminders.filter(inView);
-  const due = rem.map(r => [r, reminderStatus(r)]).filter(([, s]) => s.some(x => x.due));
+  const progress = r => { const odo = kmOf(r.vehicleId); let p = 0;
+    if (r.everyKm && r.lastKm != null && r.lastKm !== '') p = Math.max(p, (odo - r.lastKm) / r.everyKm);
+    if (r.everyMonths && r.lastDate) { const s = new Date(r.lastDate), d = new Date(s); d.setMonth(d.getMonth() + +r.everyMonths); p = Math.max(p, (Date.now() - s) / (d - s)); }
+    return p; };
+  const due = rem.map(r => [r, reminderStatus(r), progress(r)]);
   $('#banner').innerHTML = !S.vehicles.length && loaded.vehicles ? '<div>Add your first vehicle under Settings → Garage.</div>'
-    : !rem.length ? '<div>No service reminders set. Add one under Service.</div>'
-    : due.map(([r, s]) => `<div><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
+    : !rem.length ? '<div class="red">No service reminders set. Add one under Service.</div>'
+    : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'}"><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
 
   $('#list').innerHTML = ex.map(e => `<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
     <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
