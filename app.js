@@ -132,13 +132,17 @@ function refresh() {
     : !rem.length ? '<div>No service reminders set. Add one under Service.</div>'
     : due.map(([r, s]) => `<div><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
 
-  $('#list').innerHTML = ex.map(e => `<div class="item"><button class="x" data-del="${e.id}">✕</button>
+  $('#list').innerHTML = ex.map(e => `<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
     <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
     <small>${esc(e.date)}${e.odometer ? ' · ' + (+e.odometer).toLocaleString() + ' km' : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${current === 'all' ? ' · ' + esc(vName(e.vehicleId)) : ''}
     ${e.currency !== 'MKD' ? ' · ' + (e.rate == null ? 'rate pending' : money(e.amountMkd)) : ''}</small>
     ${e.note ? `<br><small>${esc(e.note)}</small>` : ''}</div>`).join('') || '<small>No expenses yet.</small>';
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     if (await confirmBox('Delete this entry?', 'Delete', true)) DB.remove('expenses', b.dataset.del);
+  });
+  document.querySelectorAll('[data-view]').forEach(el => el.onclick = ev => {
+    if (ev.target.closest('[data-del]')) return;
+    showDetails(el.dataset.view);
   });
 
   $('#rlist').innerHTML = rem.map(r => `<div class="item"><button class="x" data-rdel="${r.id}">✕</button><b>${esc(r.name)}</b>
@@ -164,6 +168,20 @@ function refresh() {
   initForm();
 }
 const typeOpts = sel => Object.entries(DB.VEHICLE_TYPES).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
+
+// ---------- Expense details pop-up ----------
+function showDetails(id) {
+  const e = S.expenses.find(x => x.id === id); if (!e) return;
+  const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<tr><td style="color:#aaa;padding:4px 12px 4px 0;vertical-align:top">${k}</td><td>${esc(v)}</td></tr>`;
+  modal(`<h3 style="margin-top:0">${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</h3><table>
+    ${row('Vehicle', vName(e.vehicleId))}${row('Date', e.date)}${row('Odometer', e.odometer ? (+e.odometer).toLocaleString() + ' km' : '')}
+    ${row('Amount', (+e.amount).toLocaleString() + ' ' + e.currency)}
+    ${e.currency !== 'MKD' ? row('Rate to MKD', e.rate == null ? 'pending' : e.rate) + row('In MKD', e.amountMkd == null ? 'pending' : money(e.amountMkd)) : ''}
+    ${row('Shop / station', e.shop)}${row('Liters', e.liters)}${row('Price per liter', e.pricePerLiter)}
+    ${e.category === 'Fuel' ? row('Full tank', e.fullTank ? 'Yes' : 'No') : ''}${row('Note', e.note)}</table>
+    <button class="ghost" id="mclose">Close</button>`);
+  $('#mclose').onclick = closeModal;
+}
 
 // ---------- Forms ----------
 const cats = () => [...new Set(S.categories.map(c => c.category))];
