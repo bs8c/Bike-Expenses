@@ -17,6 +17,9 @@ header select{flex:1;margin:0}#sync{font-size:12px;color:#aaa;white-space:nowrap
 .card small{display:block;color:#aaa}.card b{font-size:18px}
 #banner div{background:#5c2b0c;border-left:4px solid #e8590c;padding:8px 10px;border-radius:6px;margin-bottom:8px}
 #banner .green{background:#173d22;border-color:#2f9e44}#banner .orange{background:#5c3a0c;border-color:#f08c00}#banner .red{background:#5c1414;border-color:#e03131}
+#banner .rem{display:flex;align-items:center;gap:10px;cursor:pointer}#banner .rem>span:first-child{flex:1}
+#banner .tick{flex:none;width:32px;height:32px;border-radius:50%;border:2px solid #fff6;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px}
+#banner .rem:active .tick{background:#fff3}
 .bar{background:#333;border-radius:4px;height:8px;margin:2px 0 8px}.bar i{display:block;height:8px;background:#e8590c;border-radius:4px}
 label{display:block;margin:8px 0;font-size:13px;color:#bbb}
 input,select,textarea,button{width:100%;padding:10px;margin-top:4px;border-radius:8px;border:1px solid #333;background:#1e1e1e;color:#eee;font-size:16px}
@@ -104,6 +107,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
   <form id="fe"><label>Reminder email<input type="email" name="email"></label><button>Save</button></form>
   <button class="ghost" id="export">Export all data (CSV)</button>
   <button class="ghost" id="import">Import from version 1 (CSV)</button><input type="file" id="importFile" accept=".csv" hidden>
+  <button class="ghost" id="resync">Re-sync all data</button>
   <button class="ghost" id="signout">Sign out</button>
   <p><small id="who"></small></p>
 </section>
