@@ -90,6 +90,9 @@ function periodRange(p) {
   return [d.toISOString().slice(0, 10), null];
 }
 ['#period', '#hperiod'].forEach(s => $(s).onchange = e => { period = e.target.value; localStorage.setItem('period', period); refresh(); });
+let hcat = '', hsub = '';
+$('#hcat').onchange = e => { hcat = e.target.value; hsub = ''; refresh(); };
+$('#hsub').onchange = e => { hsub = e.target.value; refresh(); };
 
 function reminderStatus(r) {
   const odo = kmOf(r.vehicleId), out = [];
@@ -159,7 +162,18 @@ function refresh() {
     : !rem.length ? '<div class="red">No service reminders set. Add one under Service.</div>'
     : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'}"><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
 
-  $('#list').innerHTML = ex.map(e => `<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
+  // History filters: category and subcategory
+  const catNames = [...new Set(allEx.map(e => e.category).filter(Boolean))].sort();
+  if (hcat && !catNames.includes(hcat)) hcat = '';
+  $('#hcat').innerHTML = '<option value="">All categories</option>' + catNames.map(c => `<option>${esc(c)}</option>`).join(''); $('#hcat').value = hcat;
+  const subNames = hcat ? [...new Set(allEx.filter(e => e.category === hcat && e.subcategory).map(e => e.subcategory))].sort() : [];
+  if (hsub && !subNames.includes(hsub)) hsub = '';
+  $('#hsub').innerHTML = '<option value="">All subcategories</option>' + subNames.map(s => `<option>${esc(s)}</option>`).join(''); $('#hsub').value = hsub;
+  $('#hsub').disabled = !hcat;
+  const hex = ex.filter(e => (!hcat || e.category === hcat) && (!hsub || e.subcategory === hsub));
+  $('#htotal').textContent = hex.length + (hex.length === 1 ? ' entry' : ' entries') + ' · ' + money(hex.reduce((s, e) => s + (e.amountMkd || 0), 0));
+
+  $('#list').innerHTML = hex.map(e =>`<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
     <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
     <small>${esc(e.date)}${e.odometer ? ' · ' + (+e.odometer).toLocaleString() + ' km' : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${current === 'all' ? ' · ' + esc(vName(e.vehicleId)) : ''}
     ${e.currency !== 'MKD' ? ' · ' + (e.rate == null ? 'rate pending' : money(e.amountMkd)) : ''}</small>
@@ -227,7 +241,10 @@ function initForm() {
 function onCategory() {
   const f = $('#f'), cat = f.category.value, isFuel = cat === 'Fuel';
   $('#fuel').hidden = !isFuel;
-  $('#subs').innerHTML = S.categories.filter(c => c.category === cat && c.subcategory).map(c => `<option>${esc(c.subcategory)}</option>`).join('');
+  const sel = $('#sub'), keepSub = sel.value;
+  const subs = [...new Set(S.categories.filter(c => c.category === cat && c.subcategory).map(c => c.subcategory))];
+  sel.innerHTML = '<option value="">None</option>' + subs.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="__new">＋ Add new subcategory…</option>';
+  sel.value = subs.includes(keepSub) ? keepSub : '';
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
 function askText(title, placeholder) {
@@ -252,7 +269,21 @@ $('#cat').onchange = async () => {
   }
   lastCat = f.category.value; onCategory();
 };
+let lastSub = '';
+$('#sub').onchange = async () => {
+  const f = $('#f'), cat = f.category.value;
+  if (f.subcategory.value === '__new') {
+    const name = await askText('New subcategory for ' + esc(cat), 'e.g. Brake pads');
+    if (name) {
+      DB.put('categories', slug(cat + '-' + name), { category: cat, subcategory: name });
+      if (!S.categories.some(c => c.category === cat && c.subcategory === name)) S.categories.push({ category: cat, subcategory: name });
+      onCategory(); f.subcategory.value = name;
+    } else f.subcategory.value = lastSub;
+  }
+  lastSub = f.subcategory.value;
+};
 $('#fveh').onchange = initForm;
+
 // Fuel: fill in any two of amount, liters, price per liter and the third is calculated
 let fuelEdits = [];
 function fuelCalc(field) {
@@ -273,6 +304,7 @@ $('#f').onsubmit = async e => {
   e.preventDefault();
   const f = e.target, x = Object.fromEntries(new FormData(f));
   if (!x.vehicleId) return alert('Add a vehicle first (Settings → Garage).');
+  if (x.subcategory === '__new') x.subcategory = '';
   const isFuel = x.category === 'Fuel', amount = +x.amount;
   const rate = navigator.onLine ? await DB.rateToMkd(x.currency, x.date) : (x.currency === 'MKD' ? 1 : null);
   const data = { vehicleId: x.vehicleId, date: x.date, odometer: +x.odometer || null, category: x.category, subcategory: x.subcategory || '',
