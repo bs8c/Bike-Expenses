@@ -160,7 +160,8 @@ function refresh() {
   const due = rem.map(r => [r, reminderStatus(r), progress(r)]);
   $('#banner').innerHTML = !S.vehicles.length && loaded.vehicles ? '<div>Add your first vehicle under Settings → Garage.</div>'
     : !rem.length ? '<div class="red">No service reminders set. Add one under Service.</div>'
-    : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'}"><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
+    : due.map(([r, s, p]) => `<div class="${p >= 0.95 ? 'red' : p >= 0.85 ? 'orange' : 'green'}" data-rem="${r.id}" style="cursor:pointer"><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}<small style="float:right;opacity:.7">Tap to complete</small></div>`).join('');
+  document.querySelectorAll('[data-rem]').forEach(el => el.onclick = () => completeService(el.dataset.rem));
 
   // History filters: category and subcategory
   const catNames = [...new Set(allEx.map(e => e.category).filter(Boolean))].sort();
@@ -224,6 +225,34 @@ function showDetails(id) {
   $('#mclose').onclick = closeModal;
 }
 
+// ---------- Complete a service from the banner ----------
+function completeService(id) {
+  const r = S.reminders.find(x => x.id === id); if (!r) return;
+  const km = kmOf(r.vehicleId);
+  modal(`<h3 style="margin-top:0">${esc(r.name)} done?</h3>
+    <label>Date<input type="date" id="cdate" value="${today()}"></label>
+    <label>Odometer (km)<input type="number" id="ckm" inputmode="numeric" value="${km || ''}"></label>
+    <button id="clog">Mark done &amp; log expense</button>
+    <button class="ghost" id="conly">Just mark done</button>
+    <button class="ghost" id="mno">Cancel</button>`);
+  $('#mno').onclick = closeModal;
+  $('#conly').onclick = () => {
+    DB.edit('reminders', r.id, { lastDate: $('#cdate').value || today(), lastKm: +$('#ckm').value || null });
+    closeModal();
+  };
+  $('#clog').onclick = () => {
+    const date = $('#cdate').value || today(), odo = $('#ckm').value;
+    closeModal();
+    const f = $('#f');
+    f.vehicleId.value = r.vehicleId; initForm();
+    f.date.value = date; f.odometer.value = odo;
+    if (cats().includes('Maintenance')) { f.category.value = 'Maintenance'; lastCat = 'Maintenance'; onCategory(); }
+    if ([...f.subcategory.options].some(o => o.value === r.name)) f.subcategory.value = r.name;
+    f.serviceDone.value = r.id;
+    show('add');
+  };
+}
+
 // ---------- Forms ----------
 const cats = () => [...new Set(S.categories.map(c => c.category))];
 function initForm() {
@@ -233,7 +262,9 @@ function initForm() {
   $('#cat').innerHTML = opts + '<option value="__new">＋ Add new category…</option>'; $('#catfrom').innerHTML = opts; $('#cats').innerHTML = opts;
   if (cats().includes(keep)) f.category.value = keep;
   if (!$('#cur').options.length) { $('#cur').innerHTML = DB.CURRENCIES.map(c => `<option>${c}</option>`).join(''); f.currency.value = 'MKD'; }
+  const keepSvc = $('#svc').value;
   $('#svc').innerHTML = '<option value="">None</option>' + S.reminders.filter(r => r.vehicleId === vid).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+  if (S.reminders.some(r => r.id === keepSvc && r.vehicleId === vid)) $('#svc').value = keepSvc;
   if (!$('#vtype').options.length) $('#vtype').innerHTML = typeOpts('motorcycle');
   if (document.activeElement !== $('#fe').email) $('#fe').email.value = S.settings.reminderEmail || '';
   onCategory();
