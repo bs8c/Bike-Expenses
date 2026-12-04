@@ -1,70 +1,94 @@
+import * as DB from './db.js';
 const $ = s => document.querySelector(s);
-const LS = { get: k => JSON.parse(localStorage.getItem(k) || 'null'), set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
-let cfg = LS.get('cfg') || {};
-let data = LS.get('data') || { expenses: [], categories: [], shops: [], reminders: [], currencies: ['MKD', 'EUR', 'USD'], settings: {}, odometer: 0 };
-let queue = LS.get('queue') || [];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const money = n => Math.round(n).toLocaleString() + ' MKD';
+const money = n => Math.round(n || 0).toLocaleString() + ' MKD';
 const today = () => new Date().toISOString().slice(0, 10);
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+const S = { vehicles: [], expenses: [], categories: [], reminders: [], shops: [], settings: {} };
+let current = localStorage.getItem('veh') || 'all', stop = null, loaded = {}, pending = false, cached = false;
+const filling = new Set();
 
-// ---------- Server ----------
-async function api(action, payload) {
-  const r = await fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: cfg.key, action, data: payload }) });
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error);
-  return j.result;
+// ---------- Modals ----------
+function modal(html) { $('#mbox').innerHTML = html; $('#modal').hidden = false; }
+const closeModal = () => $('#modal').hidden = true;
+function confirmBox(msg, ok = 'Save', danger = false) {
+  return new Promise(res => {
+    modal(`<p>${msg}</p><div class="row"><button class="ghost" id="mno">Cancel</button><button id="myes" class="${danger ? 'danger' : ''}">${ok}</button></div>`);
+    $('#mno').onclick = () => { closeModal(); res(false); };
+    $('#myes').onclick = () => { closeModal(); res(true); };
+  });
+}
+function typedConfirm(name) {
+  return new Promise(res => {
+    modal(`<p><b>Delete "${esc(name)}"?</b></p><p>This also deletes all its expenses and reminders. It can't be undone.</p>
+      <label>Type the vehicle name to confirm<input id="mtype" autocomplete="off"></label>
+      <div class="row"><button class="ghost" id="mno">Cancel</button><button class="danger" id="myes" disabled>Delete</button></div>`);
+    $('#mtype').oninput = e => $('#myes').disabled = e.target.value !== name;
+    $('#mno').onclick = () => { closeModal(); res(false); };
+    $('#myes').onclick = () => { closeModal(); res(true); };
+  });
 }
 
-async function sync() {
-  if (!cfg.url) { show('settings'); return; }
-  setSync('Syncing…');
-  try {
-    if (queue.length) {
-      const res = await api('addExpenses', { expenses: queue });
-      queue = queue.filter(x => !res.saved.includes(x.id));
-      LS.set('queue', queue);
-    }
-    data = await api('getAll');
-    LS.set('data', data);
-    setSync(queue.length ? queue.length + ' pending' : 'Synced');
-  } catch (e) {
-    setSync(queue.length ? queue.length + ' pending (offline)' : 'Offline');
+// ---------- Sign in ----------
+$('#signin').onclick = () => DB.signIn().catch(e => alert('Sign-in failed: ' + e.message));
+$('#signout').onclick = async () => { if (await confirmBox('Sign out of this phone?', 'Sign out')) DB.logOut(); };
+DB.onUser(user => {
+  if (stop) { stop(); stop = null; }
+  $('#login').hidden = !!user; $('#app').hidden = !user;
+  if (!user) return;
+  $('#who').textContent = 'Signed in as ' + user.email;
+  loaded = {};
+  stop = DB.watch((name, data, fromCache, hasPending) => {
+    S[name] = data; loaded[name] = !fromCache || loaded[name];
+    cached = fromCache; pending = hasPending;
+    if (name === 'categories' && !fromCache && !data.length) seedCategories();
+    if (name === 'settings' && !data.reminderEmail && user.email) DB.saveSettings({ reminderEmail: user.email });
+    if (name === 'expenses') fillRates();
+    refresh();
+  });
+});
+
+function seedCategories() {
+  Object.entries(DB.DEFAULT_CATEGORIES).forEach(([c, subs]) => {
+    DB.put('categories', slug(c), { category: c, subcategory: '' });
+    subs.forEach(s => DB.put('categories', slug(c + '-' + s), { category: c, subcategory: s }));
+  });
+}
+
+// Fill in exchange rates for entries saved offline
+async function fillRates() {
+  if (!navigator.onLine) return;
+  for (const e of S.expenses.filter(x => x.rate == null && !filling.has(x.id))) {
+    filling.add(e.id);
+    const rate = await DB.rateToMkd(e.currency, e.date);
+    if (rate != null) DB.edit('expenses', e.id, { rate, amountMkd: Math.round(e.amount * rate * 100) / 100 });
+    else filling.delete(e.id);
   }
-  initForm(); render();
 }
-const setSync = t => $('#sync').textContent = t;
+window.addEventListener('online', () => { filling.clear(); fillRates(); refresh(); });
+window.addEventListener('offline', refresh);
 
-async function online(action, payload) {
-  try { await api(action, payload); await sync(); return true; }
-  catch (e) { alert('Needs internet: ' + e.message); return false; }
-}
-
-// ---------- Navigation ----------
+// ---------- Navigation and vehicle switcher ----------
 function show(id) {
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== id);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.s === id));
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.s));
+$('#veh').onchange = e => { current = e.target.value; localStorage.setItem('veh', current); refresh(); };
 
-// ---------- Data helpers ----------
-function allExpenses() {
-  const saved = data.expenses.map(e => ({ date: e.Date, km: +e['Odometer (km)'] || 0, cat: e.Category, sub: e.Subcategory, amt: +e.Amount, cur: e.Currency,
-    mkd: +e['Amount (MKD)'], shop: e['Shop/Station'], note: e.Note, liters: +e.Liters || 0, full: e['Full tank'] === true }));
-  const pending = queue.map(q => ({ date: q.date, km: +q.odometer || 0, cat: q.category, sub: q.subcategory, amt: +q.amount, cur: q.currency,
-    mkd: q.currency === 'MKD' ? +q.amount : 0, shop: q.shop, note: q.note, liters: +q.liters || 0, full: q.fullTank, pending: true }));
-  return [...saved, ...pending].sort((a, b) => (b.date + b.km).localeCompare(a.date + a.km));
-}
-const odometer = () => Math.max(0, ...allExpenses().map(e => e.km));
-const categories = () => [...new Set(data.categories.map(c => c.Category))];
+const icon = t => (DB.VEHICLE_TYPES[t] || DB.VEHICLE_TYPES.other).split(' ')[0];
+const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? icon(v.type) + ' ' + v.name : '?'; };
+const inView = x => current === 'all' || x.vehicleId === current;
+const kmOf = vid => Math.max(0, ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
-function reminderStatus(r, odo) {
-  const out = [];
-  if (r['Every km'] && r['Last done km'] !== '') {
-    const left = +r['Last done km'] + +r['Every km'] - odo;
+function reminderStatus(r) {
+  const odo = kmOf(r.vehicleId), out = [];
+  if (r.everyKm && r.lastKm !== '' && r.lastKm != null) {
+    const left = +r.lastKm + +r.everyKm - odo;
     out.push({ txt: left <= 0 ? `overdue by ${-left} km` : `${left} km left`, due: left <= 500 });
   }
-  if (r['Every months'] && r['Last done date']) {
-    const d = new Date(r['Last done date']); d.setMonth(d.getMonth() + +r['Every months']);
+  if (r.everyMonths && r.lastDate) {
+    const d = new Date(r.lastDate); d.setMonth(d.getMonth() + +r.everyMonths);
     const days = Math.ceil((d - new Date()) / 864e5);
     out.push({ txt: days <= 0 ? `overdue by ${-days} days` : `${days} days left`, due: days <= 14 });
   }
@@ -72,122 +96,186 @@ function reminderStatus(r, odo) {
 }
 
 // ---------- Render ----------
-function render() {
-  const ex = allExpenses(), odo = odometer();
-  const kms = ex.map(e => e.km).filter(Boolean), minKm = kms.length ? Math.min(...kms) : 0;
-  const total = ex.reduce((s, e) => s + (e.mkd || 0), 0);
+function refresh() {
+  $('#sync').textContent = !navigator.onLine ? (pending ? 'Offline · will sync' : 'Offline') : pending ? 'Syncing…' : 'Synced';
+  if (current !== 'all' && !S.vehicles.some(v => v.id === current)) current = 'all';
+  const vOpts = S.vehicles.map(v => `<option value="${v.id}">${esc(icon(v.type) + ' ' + v.name)}</option>`).join('');
+  $('#veh').innerHTML = '<option value="all">All vehicles</option>' + vOpts; $('#veh').value = current;
+  ['#fveh', '#rveh'].forEach(s => { const el = $(s), keep = el.value; el.innerHTML = vOpts;
+    el.value = keep && S.vehicles.some(v => v.id === keep) ? keep : (current !== 'all' ? current : (S.vehicles[0] || {}).id || ''); });
+
+  const ex = S.expenses.filter(inView).sort((a, b) => (b.date + String(b.odometer).padStart(9, '0')).localeCompare(a.date + String(a.odometer).padStart(9, '0')));
+  const total = ex.reduce((s, e) => s + (e.amountMkd || 0), 0);
   $('#total').textContent = money(total);
-  $('#odo').textContent = odo ? odo.toLocaleString() + ' km' : '–';
-  $('#perkm').textContent = odo > minKm ? (total / (odo - minKm)).toFixed(2) + ' MKD' : '–';
-
-  // Fuel consumption, full tank to full tank
-  let segStart = null, lit = 0, usedL = 0, usedKm = 0;
-  ex.filter(e => e.cat === 'Fuel' && e.km).sort((a, b) => a.km - b.km).forEach(f => {
-    if (segStart === null) { if (f.full) segStart = f.km; return; }
-    lit += f.liters;
-    if (f.full) { usedL += lit; usedKm += f.km - segStart; segStart = f.km; lit = 0; }
-  });
-  $('#cons').textContent = usedKm ? (usedL / usedKm * 100).toFixed(2) : '–';
-
-  // By category
-  const by = {};
-  ex.forEach(e => by[e.cat] = (by[e.cat] || 0) + (e.mkd || 0));
+  if (current === 'all') { $('#odo').textContent = '–'; $('#perkm').textContent = '–'; $('#cons').textContent = '–'; }
+  else {
+    const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0, min = kms.length ? Math.min(...kms) : 0;
+    $('#odo').textContent = odo ? odo.toLocaleString() + ' km' : '–';
+    $('#perkm').textContent = odo > min ? (total / (odo - min)).toFixed(2) + ' MKD' : '–';
+    let start = null, lit = 0, L = 0, K = 0;
+    ex.filter(e => e.category === 'Fuel' && +e.odometer).sort((a, b) => a.odometer - b.odometer).forEach(f => {
+      if (start === null) { if (f.fullTank) start = +f.odometer; return; }
+      lit += +f.liters || 0;
+      if (f.fullTank) { L += lit; K += f.odometer - start; start = +f.odometer; lit = 0; }
+    });
+    $('#cons').textContent = K ? (L / K * 100).toFixed(2) : '–';
+  }
+  const by = {}; ex.forEach(e => by[e.category] = (by[e.category] || 0) + (e.amountMkd || 0));
   const max = Math.max(1, ...Object.values(by));
   $('#bycat').innerHTML = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([c, v]) =>
     `<div>${esc(c)} <small style="float:right">${money(v)}</small><div class="bar"><i style="width:${v / max * 100}%"></i></div></div>`).join('') || '<small>No expenses yet.</small>';
 
-  // Reminder banner
-  const active = data.reminders.filter(r => r.Active);
-  const due = active.map(r => [r.Name, reminderStatus(r, odo)]).filter(([, s]) => s.some(x => x.due));
-  $('#banner').innerHTML = !active.length ? '<div>No service reminders set. Add one under Service.</div>'
-    : due.map(([n, s]) => `<div><b>${esc(n)}</b>: ${s.map(x => x.txt).join(', ')}</div>`).join('');
+  const rem = S.reminders.filter(inView);
+  const due = rem.map(r => [r, reminderStatus(r)]).filter(([, s]) => s.some(x => x.due));
+  $('#banner').innerHTML = !S.vehicles.length && loaded.vehicles ? '<div>Add your first vehicle under Settings → Garage.</div>'
+    : !rem.length ? '<div>No service reminders set. Add one under Service.</div>'
+    : due.map(([r, s]) => `<div><b>${esc(r.name)}</b>${current === 'all' ? ' · ' + esc(vName(r.vehicleId)) : ''}: ${s.map(x => x.txt).join(', ')}</div>`).join('');
 
-  // History
-  $('#list').innerHTML = ex.map(e => `<div class="item ${e.pending ? 'pending' : ''}">
-    <b>${esc(e.cat)}${e.sub ? ' · ' + esc(e.sub) : ''}</b><span style="float:right">${e.amt.toLocaleString()} ${esc(e.cur)}</span><br>
-    <small>${esc(e.date)}${e.km ? ' · ' + e.km.toLocaleString() + ' km' : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${e.cur !== 'MKD' && e.mkd ? ' · ' + money(e.mkd) : ''}${e.pending ? ' · not synced' : ''}</small>
+  $('#list').innerHTML = ex.map(e => `<div class="item"><button class="x" data-del="${e.id}">✕</button>
+    <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
+    <small>${esc(e.date)}${e.odometer ? ' · ' + (+e.odometer).toLocaleString() + ' km' : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${current === 'all' ? ' · ' + esc(vName(e.vehicleId)) : ''}
+    ${e.currency !== 'MKD' ? ' · ' + (e.rate == null ? 'rate pending' : money(e.amountMkd)) : ''}</small>
     ${e.note ? `<br><small>${esc(e.note)}</small>` : ''}</div>`).join('') || '<small>No expenses yet.</small>';
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (await confirmBox('Delete this entry?', 'Delete', true)) DB.remove('expenses', b.dataset.del);
+  });
 
-  // Reminders list
-  $('#rlist').innerHTML = active.map(r => `<div class="item"><b>${esc(r.Name)}</b><br><small>
-    ${[r['Every km'] && 'every ' + r['Every km'] + ' km', r['Every months'] && 'every ' + r['Every months'] + ' months'].filter(Boolean).join(' or ')}
-    · ${reminderStatus(r, odo).map(x => x.txt).join(', ') || 'set last done to start'}</small></div>`).join('') || '<small>No reminders yet.</small>';
+  $('#rlist').innerHTML = rem.map(r => `<div class="item"><button class="x" data-rdel="${r.id}">✕</button><b>${esc(r.name)}</b>
+    ${current === 'all' ? '<small> · ' + esc(vName(r.vehicleId)) + '</small>' : ''}<br><small>
+    ${[r.everyKm && 'every ' + r.everyKm + ' km', r.everyMonths && 'every ' + r.everyMonths + ' months'].filter(Boolean).join(' or ')}
+    · ${reminderStatus(r).map(x => x.txt).join(', ') || 'set last done to start'}</small></div>`).join('') || '<small>No reminders yet.</small>';
+  document.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => {
+    if (await confirmBox('Delete this reminder?', 'Delete', true)) DB.remove('reminders', b.dataset.rdel);
+  });
+
+  $('#glist').innerHTML = S.vehicles.map(v => `<details class="item"><summary>${esc(icon(v.type) + ' ' + v.name)}</summary>
+    <form data-veh="${v.id}"><input name="name" value="${esc(v.name)}" required><select name="type">${typeOpts(v.type)}</select><button>Save changes</button></form>
+    <button class="danger" data-vdel="${v.id}">Delete vehicle</button></details>`).join('') || '<small>No vehicles yet.</small>';
+  document.querySelectorAll('[data-veh]').forEach(f => f.onsubmit = async e => {
+    e.preventDefault(); const v = S.vehicles.find(x => x.id === f.dataset.veh), name = f.name.value.trim(), type = f.type.value;
+    if (name === v.name && type === v.type) return;
+    if (await confirmBox(`Change "${esc(v.name)}" to "${esc(icon(type) + ' ' + name)}"?`)) DB.edit('vehicles', v.id, { name, type });
+  });
+  document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
+    const v = S.vehicles.find(x => x.id === b.dataset.vdel);
+    if (await typedConfirm(v.name)) DB.removeVehicle(v.id).catch(e => alert('Needs internet: ' + e.message));
+  });
+  initForm();
 }
+const typeOpts = sel => Object.entries(DB.VEHICLE_TYPES).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
 
-// ---------- Add expense form ----------
+// ---------- Forms ----------
+const cats = () => [...new Set(S.categories.map(c => c.category))];
 function initForm() {
-  const f = $('#f'), cats = categories();
-  if (!f.date.value) f.date.value = today();
-  f.odometer.placeholder = odometer() ? 'last: ' + odometer() : '';
-  const curCat = f.category.value;
-  $('#cat').innerHTML = cats.map(c => `<option>${esc(c)}</option>`).join('');
-  if (cats.includes(curCat)) f.category.value = curCat;
-  $('#catfrom').innerHTML = $('#cat').innerHTML;
-  $('#cats').innerHTML = $('#cat').innerHTML;
-  const curCur = f.currency.value || 'MKD';
-  $('#cur').innerHTML = data.currencies.map(c => `<option>${esc(c)}</option>`).join('');
-  f.currency.value = curCur;
-  $('#svc').innerHTML = '<option value="">None</option>' + data.reminders.map(r => `<option>${esc(r.Name)}</option>`).join('');
-  const s = data.settings || {};
-  $('#fe').email.value = s.reminderEmail || '';
-  $('#fe').bike.value = s.bikeName || '';
-  $('#fs').url.value = cfg.url || '';
-  $('#fs').key.value = cfg.key || '';
+  const f = $('#f'); if (!f.date.value) f.date.value = today();
+  const vid = f.vehicleId.value; f.odometer.placeholder = vid && kmOf(vid) ? 'last: ' + kmOf(vid) : '';
+  const keep = f.category.value, opts = cats().map(c => `<option>${esc(c)}</option>`).join('');
+  $('#cat').innerHTML = opts; $('#catfrom').innerHTML = opts; $('#cats').innerHTML = opts;
+  if (cats().includes(keep)) f.category.value = keep;
+  if (!$('#cur').options.length) { $('#cur').innerHTML = DB.CURRENCIES.map(c => `<option>${c}</option>`).join(''); f.currency.value = 'MKD'; }
+  $('#svc').innerHTML = '<option value="">None</option>' + S.reminders.filter(r => r.vehicleId === vid).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+  if (!$('#vtype').options.length) $('#vtype').innerHTML = typeOpts('motorcycle');
+  if (document.activeElement !== $('#fe').email) $('#fe').email.value = S.settings.reminderEmail || '';
   onCategory();
 }
-
 function onCategory() {
   const f = $('#f'), cat = f.category.value, isFuel = cat === 'Fuel';
   $('#fuel').hidden = !isFuel;
-  $('#subs').innerHTML = data.categories.filter(c => c.Category === cat && c.Subcategory).map(c => `<option>${esc(c.Subcategory)}</option>`).join('');
-  $('#shops').innerHTML = data.shops.filter(s => (s.Type === 'station') === isFuel).map(s => `<option>${esc(s.Name)}</option>`).join('');
+  $('#subs').innerHTML = S.categories.filter(c => c.category === cat && c.subcategory).map(c => `<option>${esc(c.subcategory)}</option>`).join('');
+  $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
 $('#cat').onchange = onCategory;
+$('#fveh').onchange = initForm;
+const autoAmount = () => { const f = $('#f'); if (f.liters.value && f.pricePerLiter.value) f.amount.value = (f.liters.value * f.pricePerLiter.value).toFixed(2); };
+$('#f').liters.oninput = autoAmount; $('#f').pricePerLiter.oninput = autoAmount;
 
-function autoAmount() {
-  const f = $('#f');
-  if (f.liters.value && f.pricePerLiter.value) f.amount.value = (f.liters.value * f.pricePerLiter.value).toFixed(2);
-}
-$('#f').liters.oninput = autoAmount;
-$('#f').pricePerLiter.oninput = autoAmount;
-
-$('#f').onsubmit = e => {
+$('#f').onsubmit = async e => {
   e.preventDefault();
   const f = e.target, x = Object.fromEntries(new FormData(f));
-  x.id = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-  x.fullTank = x.category === 'Fuel' && f.fullTank.checked;
-  if (x.category !== 'Fuel') { delete x.liters; delete x.pricePerLiter; }
-  queue.push(x); LS.set('queue', queue);
-  const keepCat = x.category;
-  f.reset(); f.date.value = today(); f.category.value = keepCat;
-  initForm(); render(); show('home'); sync();
+  if (!x.vehicleId) return alert('Add a vehicle first (Settings → Garage).');
+  const isFuel = x.category === 'Fuel', amount = +x.amount;
+  const rate = navigator.onLine ? await DB.rateToMkd(x.currency, x.date) : (x.currency === 'MKD' ? 1 : null);
+  const data = { vehicleId: x.vehicleId, date: x.date, odometer: +x.odometer || null, category: x.category, subcategory: x.subcategory || '',
+    amount, currency: x.currency, rate, amountMkd: rate == null ? null : Math.round(amount * rate * 100) / 100,
+    shop: x.shop || '', note: x.note || '', liters: isFuel ? +x.liters || null : null, pricePerLiter: isFuel ? +x.pricePerLiter || null : null,
+    fullTank: isFuel && f.fullTank.checked };
+  DB.add('expenses', data);
+  if (data.shop) DB.put('shops', slug(data.shop), { name: data.shop, type: isFuel ? 'station' : 'shop' });
+  if (x.subcategory && !S.categories.some(c => c.category === x.category && c.subcategory === x.subcategory))
+    DB.put('categories', slug(x.category + '-' + x.subcategory), { category: x.category, subcategory: x.subcategory });
+  if (x.serviceDone) DB.edit('reminders', x.serviceDone, { lastDate: x.date, lastKm: +x.odometer || null });
+  const keep = { v: x.vehicleId, c: x.category, cur: x.currency };
+  f.reset(); f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
+  show('home');
 };
 
-// ---------- Other forms (need internet) ----------
-$('#fc').onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); if (await online('addCategory', d)) e.target.reset(); };
-$('#frn').onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); if (await online('renameCategory', d)) e.target.reset(); };
-$('#fr').onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); if (await online('saveReminder', d)) e.target.reset(); };
+$('#fr').onsubmit = e => {
+  e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
+  DB.add('reminders', { vehicleId: x.vehicleId, name: x.name, everyKm: +x.everyKm || null, everyMonths: +x.everyMonths || null,
+    lastDate: x.lastDate || null, lastKm: +x.lastKm || null });
+  e.target.reset();
+};
+$('#fv').onsubmit = async e => {
+  e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
+  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type });
+  if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
+  e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle');
+};
+$('#fc').onsubmit = e => {
+  e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
+  DB.put('categories', slug(x.category + (x.subcategory ? '-' + x.subcategory : '')), { category: x.category.trim(), subcategory: x.subcategory.trim() });
+  e.target.reset();
+};
+$('#frn').onsubmit = async e => {
+  e.preventDefault(); const from = e.target.from.value, to = e.target.to.value.trim();
+  if (!to || to === from) return;
+  if (await confirmBox(`Rename category "${esc(from)}" to "${esc(to)}"? All its expenses move with it.`)) {
+    DB.renameCategory(from, to).catch(err => alert('Needs internet: ' + err.message)); e.target.reset();
+  }
+};
 $('#fe').onsubmit = async e => {
-  e.preventDefault();
-  await online('setSetting', { key: 'reminderEmail', value: e.target.email.value });
-  await online('setSetting', { key: 'bikeName', value: e.target.bike.value });
+  e.preventDefault(); const email = e.target.email.value.trim(), old = S.settings.reminderEmail || '';
+  if (email === old) return;
+  if (await confirmBox(`Change reminder email from "${esc(old || 'none')}" to "${esc(email)}"?`)) DB.saveSettings({ reminderEmail: email });
+  else e.target.email.value = old;
 };
-$('#fs').onsubmit = e => {
-  e.preventDefault();
-  cfg = { url: e.target.url.value.trim(), key: e.target.key.value.trim() };
-  LS.set('cfg', cfg); show('home'); sync();
-};
-$('#refresh').onclick = sync;
 
-// ---------- Connect from QR link (?url=...&key=...) ----------
-const qp = new URLSearchParams(location.search);
-if (qp.get('url') && qp.get('key')) {
-  cfg = { url: qp.get('url'), key: qp.get('key') };
-  LS.set('cfg', cfg);
-  history.replaceState(null, '', location.pathname);
+// ---------- Export / import ----------
+const COLS = ['date', 'vehicle', 'odometer', 'category', 'subcategory', 'amount', 'currency', 'rate', 'amountMkd', 'shop', 'note', 'liters', 'pricePerLiter', 'fullTank'];
+$('#export').onclick = () => {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = S.expenses.map(e => COLS.map(c => q(c === 'vehicle' ? (S.vehicles.find(v => v.id === e.vehicleId) || {}).name : e[c])).join(','));
+  const blob = new Blob([[COLS.join(','), ...rows].join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'bike-expenses-' + today() + '.csv'; a.click();
+};
+function parseCsv(text) {
+  const rows = [[]]; let cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (ch === '\n') { rows.at(-1).push(cell); cell = ''; rows.push([]); } else if (ch !== '\r') cell += ch;
+  }
+  rows.at(-1).push(cell);
+  return rows.filter(r => r.some(c => c !== ''));
 }
+$('#import').onclick = () => {
+  if (current === 'all') return alert('Pick the vehicle to import into from the switcher at the top first.');
+  $('#importFile').click();
+};
+$('#importFile').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const [head, ...rows] = parseCsv(await file.text()), H = n => head.indexOf(n);
+  if (H('Amount (MKD)') < 0) return alert('This is not a version 1 Expenses CSV.');
+  if (!await confirmBox(`Import ${rows.length} expenses into ${esc(vName(current))}?`, 'Import')) return;
+  const toDate = s => /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : (isNaN(new Date(s)) ? today() : new Date(s).toISOString().slice(0, 10));
+  rows.forEach(r => DB.add('expenses', { vehicleId: current, date: toDate(r[H('Date')]), odometer: +r[H('Odometer (km)')] || null,
+    category: r[H('Category')], subcategory: r[H('Subcategory')] || '', amount: +r[H('Amount')], currency: r[H('Currency')] || 'MKD',
+    rate: +r[H('Rate to MKD')] || 1, amountMkd: +r[H('Amount (MKD)')] || 0, shop: r[H('Shop/Station')] || '', note: r[H('Note')] || '',
+    liters: +r[H('Liters')] || null, pricePerLiter: +r[H('Price per liter')] || null, fullTank: String(r[H('Full tank')]).toUpperCase() === 'TRUE' }));
+  e.target.value = ''; alert('Imported ' + rows.length + ' expenses.');
+};
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-window.addEventListener('online', sync);
-initForm(); render(); show(cfg.url ? 'home' : 'settings'); sync();
+show('home');
