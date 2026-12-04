@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#e8590c">
 <style>
 [hidden]{display:none!important}
+.period{margin:0 0 10px}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#121212;color:#eee;padding-bottom:84px}
 header{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#1e1e1e;position:sticky;top:0;z-index:2}
 header select{flex:1;margin:0}#sync{font-size:12px;color:#aaa;white-space:nowrap}main{padding:12px 16px}
@@ -44,6 +45,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 <main>
 <section id="home">
   <div id="banner"></div>
+  <select id="period" class="period"></select>
   <div class="cards">
     <div class="card"><small>Total spent</small><b id="total"></b></div>
     <div class="card"><small>Fuel cost per km</small><b id="perkm"></b></div>
@@ -72,7 +74,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <button>Save expense</button>
   </form>
 </section>
-<section id="history" hidden><div id="list"></div></section>
+<section id="history" hidden><select id="hperiod" class="period"></select><div id="list"></div></section>
 <section id="service" hidden>
   <div id="rlist"></div>
   <h3>Add a reminder</h3>
