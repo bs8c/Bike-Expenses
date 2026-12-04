@@ -1,6 +1,6 @@
 {
-  "name": "Bike Expenses",
-  "short_name": "Bike",
+  "name": "SM Bike Expenses",
+  "short_name": "SM Bike Expenses",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
