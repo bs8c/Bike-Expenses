@@ -85,26 +85,28 @@ const inView = x => current === 'all' || x.vehicleId === current;
 const kmOf = vid => Math.max(0, ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
 // ---------- Vehicle model list (models.json from Wikidata) ----------
-let MODELS = null;
+// Motorcycles and scooters search models.json; cars and trucks search cars.json; bicycles and other get no list. Each file loads once, on first use.
+const MODELS = {};
+const listFor = type => (type === 'car' || type === 'truck') ? 'cars.json' : (type === 'motorcycle' || type === 'scooter') ? 'models.json' : null;
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-async function loadModels() {
-  if (MODELS) return MODELS;
+async function loadModels(file = 'models.json') {
+  if (MODELS[file]) return MODELS[file];
   try {
-    const raw = await (await fetch('models.json')).json();
-    MODELS = raw.map(r => {
+    const raw = await (await fetch(file)).json();
+    MODELS[file] = raw.map(r => {
       const id = String(r.model || '').split('/').pop();
       const label = r.modelLabel || id, brand = /^Q\d+$/.test(r.brandLabel || '') ? '' : (r.brandLabel || '');
       const aliases = r.aliases ? String(r.aliases).split('|') : [];
       return { id, label, brand, year: r.year ? +r.year : null,
         hay: norm(brand + ' ' + label + ' ' + aliases.join(' ')), keys: [label, ...aliases].map(norm) };
     }).filter(m => m.id && !/^Q\d+$/.test(m.label));
-  } catch (e) { MODELS = null; return []; }
-  return MODELS;
+  } catch (e) { return []; }
+  return MODELS[file];
 }
-function searchModels(q) {
+function searchModels(models, q) {
   const tokens = q.split(/\s+/).map(norm).filter(Boolean), qn = norm(q);
-  if (!tokens.length || !MODELS) return [];
-  return MODELS.filter(m => tokens.every(t => m.hay.includes(t)))
+  if (!tokens.length || !models || !models.length) return [];
+  return models.filter(m => tokens.every(t => m.hay.includes(t)))
     .map(m => ({ m, score: m.keys.some(k => k.startsWith(qn)) ? 0 : norm(m.brand).startsWith(tokens[0]) ? 1 : 2 }))
     .sort((a, b) => a.score - b.score || a.m.label.localeCompare(b.m.label))
     .slice(0, 8).map(x => x.m);
@@ -116,12 +118,17 @@ function modelPicker(form, current) {
   let picked = current || null;
   input.value = picked ? picked.text : ''; list.innerHTML = '';
   form.getModel = () => picked || (input.value.trim() ? { id: null, brand: '', model: input.value.trim(), text: input.value.trim(), custom: true } : null);
-  input.oninput = async () => {
-    await loadModels();
+  const run = async () => {
     picked = null;
-    const q = input.value.trim();
+    const q = input.value.trim(), file = listFor(form.type.value);
     if (q.length < 2) { list.innerHTML = ''; return; }
-    const res = searchModels(q);
+    let res = [];
+    if (file) {
+      if (!MODELS[file]) list.innerHTML = '<div class="mopt"><small>Loading list…</small></div>';
+      const models = await loadModels(file);
+      if (input.value.trim() !== q) return;
+      res = searchModels(models, q);
+    }
     list.innerHTML = res.map((m, i) => `<div class="mopt" data-i="${i}">${esc(modelText(m))}${m.year ? ' <small>(' + m.year + ')</small>' : ''}</div>`).join('')
       + `<div class="mopt custom">Not listed? Use "${esc(q)}"</div>`;
     list.querySelectorAll('.mopt').forEach(el => el.onclick = () => {
@@ -131,6 +138,8 @@ function modelPicker(form, current) {
       if (form.name && !form.name.value.trim()) form.name.value = picked.text;
     });
   };
+  input.oninput = run;
+  form.type.onchange = () => { if (input.value.trim().length >= 2) run(); };
 }
 const vModelText = v => v.model ? modelText({ brand: v.model.brand, label: v.model.model }) : '';
 
