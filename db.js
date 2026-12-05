@@ -209,20 +209,31 @@ export async function deleteAllMyData(modelKeys = []) {
   }
 }
 
-// Exchange rate to MKD for a date; null when offline (filled in later)
-export async function rateToMkd(cur, date) {
-  if (cur === 'MKD') return 1;
-  const c = cur.toLowerCase();
-  const urls = [
-    `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/${c}.json`,
-    `https://${date}.currency-api.pages.dev/v1/currencies/${c}.json`,
-    `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${c}.json`
-  ];
-  for (const u of urls) {
-    try { const r = await fetch(u); if (r.ok) return (await r.json())[c].mkd; } catch (e) {}
-  }
-  return null;
+// Exchange rate between two currencies on a date; null when offline (filled in later).
+// One download per currency and date gives the rates to every other currency, so it is cached.
+const rateFiles = {};
+function rateFile(from, date) {
+  const c = from.toLowerCase(), k = c + '|' + date;
+  if (!rateFiles[k]) rateFiles[k] = (async () => {
+    const urls = [
+      `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/${c}.json`,
+      `https://${date}.currency-api.pages.dev/v1/currencies/${c}.json`,
+      `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${c}.json`
+    ];
+    for (const u of urls) {
+      try { const r = await fetch(u); if (r.ok) return (await r.json())[c]; } catch (e) {}
+    }
+    delete rateFiles[k]; return null;
+  })();
+  return rateFiles[k];
 }
+export async function rateBetween(from, to, date) {
+  if (!from || !to || from === to) return 1;
+  const f = await rateFile(from, date);
+  const r = f && f[to.toLowerCase()];
+  return r ? +r : null;
+}
+export const rateToMkd = (cur, date) => rateBetween(cur, 'MKD', date);
 
 export const CURRENCIES = ('MKD EUR USD GBP CHF RSD BGN ALL BAM HUF RON CZK PLN TRY SEK NOK DKK ISK UAH MDL GEL AMD AZN BYN RUB KZT UZS KGS TJS TMT ' +
   'CAD MXN BRL ARS CLP COP PEN UYU PYG BOB VES CRC GTQ HNL NIO PAB DOP JMD TTD BBD BSD BZD HTG CUP XCD AWG ANG SRD GYD KYD BMD ' +
