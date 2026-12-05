@@ -42,6 +42,9 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 .xrow{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #262626}.xrow:last-child{border-bottom:0}
 .xrow small,.xcard p small{color:#aaa}.xcard p{margin:8px 0 2px}
 nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+a{color:#4dabf7}p.hint{color:#aaa;font-size:13px;margin:-2px 0 8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.chip{width:auto;margin:0;padding:5px 11px;font-size:13px;background:#2a2a2a;font-weight:400;border-radius:14px}.chip.on{background:#e8590c;font-weight:700}
 /* Desktop layout (PC browsers, 900 px and wider) */
 @media (min-width:900px){
   body{padding-bottom:0}
@@ -67,6 +70,7 @@ nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
   <img src="icon.svg" alt=""><h2>SM Bike Expenses</h2>
   <p>Track every expense on your vehicles.</p>
   <button id="signin">Sign in with Google</button>
+  <p><small><a href="privacy.html" target="_blank">Privacy policy</a></small></p>
 </section>
 <div id="app" hidden>
 <header><select id="veh"></select><span id="sync"></span></header>
@@ -90,6 +94,7 @@ nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
     <label>Odometer (km)<input type="number" name="odometer" inputmode="numeric"></label>
     <label>Category<select name="category" id="cat"></select></label>
     <label>Subcategory<select name="subcategory" id="sub"></select></label>
+    <p id="subhint" class="hint" hidden></p>
     <div id="fuel">
       <div class="row"><label>Liters<input type="number" step="0.01" name="liters" inputmode="decimal"></label>
       <label>Price per liter<input type="number" step="0.001" name="pricePerLiter" inputmode="decimal"></label></div>
@@ -147,14 +152,15 @@ nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
   </details>
   <div id="shareBox" hidden><h3>Sharing</h3>
     <label class="chk"><input type="checkbox" id="shareStats"> Share my stats anonymously</label>
-    <p><small>Per vehicle model only: fuel averages (L/100 km, km logged, number of fill-ups), tire life (brand, model, km lasted) and repairs (name and odometer). Never your name, email, dates, places, prices or notes.</small></p></div>
+    <p><small>Per vehicle model only: fuel averages (L/100 km, km logged, number of fill-ups), tire life (brand, model, km lasted) and repairs (name and odometer). Never your name, email, dates, places, prices or notes. <a href="privacy.html" target="_blank">Privacy policy</a></small></p></div>
   <h3>Account</h3>
   <form id="fe"><label>Reminder email<input type="email" name="email"></label><button>Save</button></form>
   <button class="ghost" id="export">Export all data (CSV)</button>
   <button class="ghost" id="import">Import from version 1 (CSV)</button><input type="file" id="importFile" accept=".csv" hidden>
   <button class="ghost" id="resync">Re-sync all data</button>
   <button class="ghost" id="signout">Sign out</button>
-  <p><small id="who"></small></p>
+  <p><small id="who"></small> · <small><a href="privacy.html" target="_blank">Privacy policy</a></small></p>
+  <button class="danger" id="delacct" style="margin-top:24px">Delete my account and data</button>
 </section>
 </main>
 <nav>

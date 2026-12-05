@@ -61,7 +61,7 @@ td.num{text-align:right}td.act{white-space:nowrap;text-align:right}td.act button
 
   <section>
     <h2>New names</h2>
-    <p class="hint">Models riders added with "Not listed?". The count is different riders, so one person can't push a name in.</p>
+    <p class="hint">Models riders added with "Not listed?" and their own repair names. The count is different riders, so one person can't push a name in.</p>
     <div class="row">
       <label>Approval
         <select id="mode"><option value="auto">Automatic</option><option value="manual">Manual</option></select></label>
@@ -184,7 +184,7 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   tab = b.dataset.tab; document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b)); renderNames();
 });
 const autoLive = n => (config.approvalMode || 'auto') === 'auto' && n.status === 'pending' && (n.riderCount || 0) >= (config.threshold || 5);
-const listName = l => l === 'cars.json' ? '🚗 Cars' : '🏍️ Motorcycles';
+const listName = l => l === 'cars.json' ? '🚗 Cars' : l === 'repairs' ? '🔧 Repairs' : '🏍️ Motorcycles';
 function renderNames() {
   const rows = names.filter(n => tab === 'live' ? (n.status === 'live' || autoLive(n))
     : tab === 'pending' ? (n.status === 'pending' && !autoLive(n)) : (n.status === 'hidden' || n.status === 'merged'));

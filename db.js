@@ -1,5 +1,5 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, deleteUser, reauthenticateWithPopup } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc,
   onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp, getDoc, getDocs, increment,
   deleteDoc, getAggregateFromServer, count, average, sum, limit } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
@@ -129,7 +129,7 @@ export async function suggestName(list, text) {
   text = String(text || '').trim().slice(0, 80);
   const key = keyOf(text);
   if (!key || !list || !navigator.onLine) return false;
-  const id = (list === 'cars.json' ? 'car-' : 'moto-') + key;
+  const id = (list === 'cars.json' ? 'car-' : list === 'repairs' ? 'rep-' : 'moto-') + key;
   const nRef = doc(db, 'names', id), rRef = doc(db, 'names', id, 'riders', uid());
   try {
     const [n, r] = await Promise.all([getDoc(nRef), getDoc(rRef)]);
@@ -137,7 +137,7 @@ export async function suggestName(list, text) {
     const b = writeBatch(db);
     b.set(rRef, { at: serverTimestamp() });
     if (n.exists()) b.update(nRef, { riderCount: increment(1) });
-    else b.set(nRef, { type: 'vehicle', text, key, list, status: 'pending', riderCount: 1, createdAt: serverTimestamp(), createdBy: uid() });
+    else b.set(nRef, { type: list === 'repairs' ? 'repair' : 'vehicle', text, key, list, status: 'pending', riderCount: 1, createdAt: serverTimestamp(), createdBy: uid() });
     await b.commit();
     return true;
   } catch (e) { console.warn('Could not share the new name', e); return false; }
@@ -185,6 +185,30 @@ export async function getModelDetails(key, force = false) {
   } catch (e) { console.warn(e); return { error: e.code || e.message || 'unknown error' }; }
 }
 
+// ---------- Delete my account and data (right to erasure) ----------
+// Erases every entry for real (not just hidden), this rider's shared records, then the sign-in account itself
+export async function deleteAllMyData(modelKeys = []) {
+  const u = uid();
+  for (const name of NAMES) {
+    const snap = await getDocs(col(name));
+    for (let i = 0; i < snap.docs.length; i += 400) {
+      const b = writeBatch(db); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit();
+    }
+  }
+  for (const k of modelKeys) {
+    await deleteDoc(doc(db, 'modelStats', k, 'riders', u)).catch(() => {});
+    await deleteDoc(doc(db, 'modelStats', k, 'details', u)).catch(() => {});
+  }
+  await deleteDoc(doc(db, 'users', u)).catch(() => {});
+  clearLocal();
+  try { await deleteUser(auth.currentUser); }
+  catch (e) {
+    if (e.code !== 'auth/requires-recent-login') throw e;
+    await reauthenticateWithPopup(auth.currentUser, new GoogleAuthProvider());
+    await deleteUser(auth.currentUser);
+  }
+}
+
 // Exchange rate to MKD for a date; null when offline (filled in later)
 export async function rateToMkd(cur, date) {
   if (cur === 'MKD') return 1;
@@ -206,6 +230,53 @@ export const CURRENCIES = ('MKD EUR USD GBP CHF RSD BGN ALL BAM HUF RON CZK PLN 
   'AED SAR QAR KWD BHD OMR JOD ILS LBP SYP YER EGP MAD DZD TND LYD ' +
   'ZAR NGN KES GHS ETB TZS UGX RWF BIF XOF XAF ZMW MWK MZN AOA NAD BWP SZL LSL MGA MUR SCR SOS SDG SSP ERN DJF CDF GMD GNF SLE LRD CVE STN KMF MRU ' +
   'AUD NZD FJD PGK WST TOP VUV SBD XPF').split(' ');
+
+// Common repairs: group, name, hint. Riders pick these so shared stats group well; their own names still work.
+export const REPAIR_PRESETS = [
+  ['Engine', 'Oil leak', 'Leaking gaskets or seals, oil spots under the bike'],
+  ['Engine', 'Valve clearance adjustment', 'Shims or adjusters set back to spec'],
+  ['Engine', 'Head gasket', 'Coolant or oil mixing, white smoke, overheating'],
+  ['Engine', 'Timing chain / tensioner', 'Rattle at idle or cold start'],
+  ['Engine', 'Spark plugs / ignition coil', 'Misfires, rough idle, hard starting'],
+  ['Engine', 'Starter motor / clutch', 'Clicks or spins without turning the engine'],
+  ['Engine', 'Piston / rings / cylinder', 'Oil burning, blue smoke, low compression'],
+  ['Drivetrain', 'Chain & sprockets', 'Stretched chain, hooked or worn teeth'],
+  ['Drivetrain', 'Clutch cable', 'Frayed, sticking or snapped cable'],
+  ['Drivetrain', 'Clutch plates / springs', 'Slipping under power, high biting point'],
+  ['Drivetrain', 'Gearbox / shifting', 'Missed gears, false neutrals, hard shifting'],
+  ['Drivetrain', 'Final drive / shaft / belt', 'Shaft drive oil leaks, worn belt, noisy final drive'],
+  ['Brakes', 'Brake pads', 'Pads worn down, squeal or grinding'],
+  ['Brakes', 'Brake discs', 'Warped or worn discs, pulsing lever'],
+  ['Brakes', 'Brake caliper', 'Stuck pistons, dragging brake, leaking seals'],
+  ['Brakes', 'Brake fluid / lines', 'Spongy lever, fluid change, new hoses'],
+  ['Brakes', 'ABS sensor / unit', 'ABS warning light, faulty sensor or pump'],
+  ['Electrical', 'Battery', 'Weak or dead battery, slow cranking'],
+  ['Electrical', 'Regulator / rectifier', 'Battery not charging, overcharging, dimming lights'],
+  ['Electrical', 'Stator / alternator', 'No charging even with a good regulator'],
+  ['Electrical', 'Wiring / connectors', 'Corroded plugs, chafed or broken wires'],
+  ['Electrical', 'Lights / bulbs', 'Headlight, indicator or tail light failure'],
+  ['Electrical', 'Fuses / relays', 'Blown fuses, failed starter or fan relay'],
+  ['Electrical', 'Sensors / ECU', 'Engine warning light, faulty sensor or control unit'],
+  ['Electrical', 'Dashboard / instruments', 'Speedo, gauges or display not working'],
+  ['Suspension', 'Fork seals', 'Oil on the fork tubes, bouncy front'],
+  ['Suspension', 'Fork service / springs', 'Oil change, new springs or cartridges'],
+  ['Suspension', 'Rear shock', 'Leaking or worn shock, wallowing rear'],
+  ['Suspension', 'Steering head bearings', 'Notchy steering, clunk when braking'],
+  ['Suspension', 'Wheel bearings', 'Play in the wheel, rumbling noise'],
+  ['Suspension', 'Swingarm / linkage bearings', 'Play or squeaks at the rear'],
+  ['Cooling', 'Radiator / coolant leak', 'Coolant loss, leaking radiator or hoses'],
+  ['Cooling', 'Water pump', 'Leak from the weep hole, overheating'],
+  ['Cooling', 'Thermostat', 'Overheating or engine never warms up'],
+  ['Cooling', 'Cooling fan', 'Fan not switching on, overheating in traffic'],
+  ['Fuel & air', 'Fuel pump / filter', 'Stalling, cutting out, weak pump'],
+  ['Fuel & air', 'Injectors / carburettor', 'Rough running, cleaning or rebuild'],
+  ['Fuel & air', 'Throttle body / cable', 'Sticky throttle, idle problems'],
+  ['Fuel & air', 'Exhaust', 'Leaks, cracked headers, rusted silencer'],
+  ['Body & controls', 'Levers / mirrors / controls', 'Broken after a drop, worn switches'],
+  ['Body & controls', 'Fairing / panels', 'Cracked plastics, broken mounts'],
+  ['Body & controls', 'Lock / ignition switch', 'Key not turning, intermittent power'],
+  ['Body & controls', 'Seat / luggage mounts', 'Torn seat, broken racks or mounts']
+].map(([g, n, h]) => ({ g, n, h }));
 
 export const TIRE_BRANDS = ['Michelin', 'Pirelli', 'Metzeler', 'Bridgestone', 'Continental', 'Dunlop', 'Avon', 'Heidenau', 'Mitas',
   'Shinko', 'Kenda', 'Maxxis', 'Anlas', 'IRC', 'Goodyear', 'Hankook', 'Nokian', 'Yokohama', 'Kumho', 'Toyo', 'Falken', 'Nexen',

@@ -33,6 +33,31 @@ function typedConfirm(name) {
 
 // ---------- Sign in ----------
 $('#signin').onclick = () => DB.signIn().catch(e => alert('Sign-in failed: ' + e.message));
+// Delete my account and data: erases everything for good after typing DELETE
+$('#delacct').onclick = async () => {
+  const ok = await new Promise(res => {
+    modal(`<p><b>Delete your account and all your data?</b></p>
+      <p>All your vehicles, expenses, reminders and settings are erased for good, together with your shared stats.
+      Use "Export all data" first if you want a copy. This can't be undone.</p>
+      <label>Type DELETE to confirm<input id="mtype" autocomplete="off"></label>
+      <div class="row"><button class="ghost" id="mno">Cancel</button><button class="danger" id="myes" disabled>Delete everything</button></div>`);
+    $('#mtype').oninput = e => $('#myes').disabled = e.target.value.trim() !== 'DELETE';
+    $('#mno').onclick = () => { closeModal(); res(false); };
+    $('#myes').onclick = () => { closeModal(); res(true); };
+  });
+  if (!ok) return;
+  if (!navigator.onLine) return alert('Deleting your data needs internet.');
+  const u = DB.auth.currentUser;
+  let prev = {}; try { prev = JSON.parse(localStorage.getItem('contrib:' + u.uid)) || {}; } catch (e) {}
+  const keys = new Set([...S.vehicles.map(modelKey).filter(Boolean), ...Object.keys(prev).map(k => k.replace(/^d:/, ''))]);
+  modal('<p>Deleting your data… please keep the app open.</p>');
+  try {
+    if (stop) { stop(); stop = null; }
+    await DB.deleteAllMyData([...keys]);
+    ['contrib:', 'sharedModels:'].forEach(p => { try { localStorage.removeItem(p + u.uid); } catch (e) {} });
+    closeModal(); alert('Your account and all your data were deleted.'); location.reload();
+  } catch (e) { closeModal(); alert('Deleting did not finish: ' + e.message + '\nSome data may already be gone. Please try again.'); location.reload(); }
+};
 $('#signout').onclick = async () => { if (await confirmBox('Sign out of this phone?', 'Sign out')) DB.logOut(); };
 $('#resync').onclick = async () => {
   if (await confirmBox('Download all your data again on this phone? Only needed if something looks missing.', 'Re-sync')) { DB.clearLocal(); location.reload(); }
@@ -257,7 +282,7 @@ function tireHistory(vid) {
 function vehicleDetails(vid) {
   const tires = tireHistory(vid).lives;
   const repairs = S.expenses.filter(e => e.vehicleId === vid && e.category === 'Repairs' && e.subcategory && +e.odometer)
-    .sort((a, b) => a.odometer - b.odometer).map(e => ({ n: String(e.subcategory).slice(0, 60), km: +e.odometer }));
+    .sort((a, b) => a.odometer - b.odometer).map(e => ({ n: String(e.subcategory).slice(0, 60), km: +e.odometer, g: e.repairGroup || repairGroup(e.subcategory) }));
   return { tires, repairs };
 }
 let noticeOpen = false;
@@ -268,7 +293,7 @@ function showShareNotice() {
     <p>To show things like <i>"riders with your bike average 4.9 L/100 km"</i>, how long tires last and common repairs,
     the app shares per vehicle model: your <b>fuel averages</b> (L/100 km, km logged, number of fill-ups),
     <b>tire life</b> (brand, model and km lasted) and <b>repairs</b> (repair name and odometer).</p>
-    <p><small>Never your name, email, dates, places, prices or notes. You can turn this off any time in Settings → Sharing.</small></p>
+    <p><small>Never your name, email, dates, places, prices or notes. You can turn this off any time in Settings → Sharing. <a href="privacy.html" target="_blank">Privacy policy</a></small></p>
     <div class="row"><button class="ghost" id="mno">Turn off sharing</button><button id="myes">OK, share</button></div>`);
   const done = on => { closeModal(); noticeOpen = false; DB.saveSettings({ shareNoticeSeen: true, shareNoticeV: NOTICE_V, shareStats: on }); };
   $('#mno').onclick = () => done(false);
@@ -353,16 +378,23 @@ async function showExplore(type, picked) {
       const groups = {};
       docs.forEach(d => d.repairs.forEach(r => {
         const k = norm(r.n); if (!k) return;
-        const g = groups[k] || (groups[k] = { name: r.n, kms: [], riders: new Set() });
+        const g = groups[k] || (groups[k] = { name: (presetOf(r.n) || {}).n || r.n, grp: r.g || repairGroup(r.n), kms: [], riders: new Set() });
         g.kms.push(r.km); g.riders.add(d);
       }));
-      const top = Object.values(groups).sort((a, b) => b.riders.size - a.riders.size || b.kms.length - a.kms.length).slice(0, 10);
-      body = top.length ? top.map(g => `<div class="xrow"><span>${esc(g.name)} <small>${plural(g.riders.size, 'rider')}</small></span><b>~${kmTxt(median(g.kms))}</b></div>`).join('')
+      const top = Object.values(groups).sort((a, b) => b.riders.size - a.riders.size || b.kms.length - a.kms.length).slice(0, 30);
+      const grps = [...new Set(top.map(g => g.grp))];
+      body = top.length ? (grps.length > 1 ? `<div class="chips"><button type="button" class="chip on" data-rg="">All</button>${grps.map(g =>
+          `<button type="button" class="chip" data-rg="${esc(g)}">${esc(g)}</button>`).join('')}</div>` : '')
+        + top.map(g => `<div class="xrow" data-rgrow="${esc(g.grp)}"><span>${esc(g.name)} <small>${plural(g.riders.size, 'rider')}</small></span><b>~${kmTxt(median(g.kms))}</b></div>`).join('')
         + '<p><small>km = typical odometer reading when the repair was done.</small></p>' : '<small>No repairs shared for this model yet.</small>';
     }
     cards.push(`<div class="xcard"><h4>🔧 Common repairs</h4>${body}</div>`);
   }
   box.innerHTML = cards.join('');
+  box.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    box.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    box.querySelectorAll('[data-rgrow]').forEach(r => r.hidden = !!c.dataset.rg && r.dataset.rgrow !== c.dataset.rg);
+  });
 }
 function initExplore() {
   const f = $('#fx');
@@ -596,6 +628,13 @@ function tireModelOptions() {
   const names = new Set(S.expenses.filter(e => e.tireModel && (!b || e.tireBrand === b)).map(e => e.tireModel));
   $('#tmodels').innerHTML = [...names].sort().map(n => `<option>${esc(n)}</option>`).join('');
 }
+// Repair presets: hint under the dropdown, and the group a repair belongs to
+const presetOf = n => DB.REPAIR_PRESETS.find(p => norm(p.n) === norm(n));
+const repairGroup = n => (presetOf(n) || {}).g || 'Other';
+function showSubHint() {
+  const p = $('#f').category.value === 'Repairs' && feature('repairs') && presetOf($('#sub').value);
+  $('#subhint').textContent = p ? p.h : ''; $('#subhint').hidden = !p;
+}
 function onCategory() {
   const f = $('#f'), cat = f.category.value, isFuel = cat === 'Fuel';
   $('#fuel').hidden = !isFuel;
@@ -603,8 +642,21 @@ function onCategory() {
   tireModelOptions();
   const sel = $('#sub'), keepSub = sel.value;
   const subs = [...new Set(S.categories.filter(c => c.category === cat && c.subcategory).map(c => c.subcategory))];
-  sel.innerHTML = '<option value="">None</option>' + subs.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="__new">＋ Add new subcategory…</option>';
-  sel.value = subs.includes(keepSub) ? keepSub : '';
+  if (cat === 'Repairs' && feature('repairs')) {
+    // Repair presets in groups, then your own names, then names other riders added that went live
+    const groups = {}, known = new Set(DB.REPAIR_PRESETS.map(p => norm(p.n)));
+    DB.REPAIR_PRESETS.forEach(p => (groups[p.g] = groups[p.g] || []).push(p.n));
+    const own = subs.filter(x => !known.has(norm(x)));
+    const shared = liveShared('repairs').map(m => m.label).filter(x => !known.has(norm(x)) && !own.some(o => norm(o) === norm(x)));
+    const og = (label, list) => list.length ? `<optgroup label="${esc(label)}">${list.map(x => `<option>${esc(x)}</option>`).join('')}</optgroup>` : '';
+    sel.innerHTML = '<option value="">Choose a repair…</option>' + Object.entries(groups).map(([g, l]) => og(g, l)).join('')
+      + og('Your own', own) + og('Added by riders', shared) + '<option value="__new">＋ Add your own repair…</option>';
+    sel.value = [...known].includes(norm(keepSub)) || own.includes(keepSub) || shared.includes(keepSub) ? keepSub : '';
+  } else {
+    sel.innerHTML = '<option value="">None</option>' + subs.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="__new">＋ Add new subcategory…</option>';
+    sel.value = subs.includes(keepSub) ? keepSub : '';
+  }
+  showSubHint();
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
 function askText(title, placeholder) {
@@ -633,14 +685,14 @@ let lastSub = '';
 $('#sub').onchange = async () => {
   const f = $('#f'), cat = f.category.value;
   if (f.subcategory.value === '__new') {
-    const name = await askText('New subcategory for ' + esc(cat), 'e.g. Brake pads');
+    const name = await askText(cat === 'Repairs' ? 'Your own repair name' : 'New subcategory for ' + esc(cat), cat === 'Repairs' ? 'e.g. Kickstand spring' : 'e.g. Brake pads');
     if (name) {
       DB.put('categories', slug(cat + '-' + name), { category: cat, subcategory: name });
       if (!S.categories.some(c => c.category === cat && c.subcategory === name)) S.categories.push({ category: cat, subcategory: name });
       onCategory(); f.subcategory.value = name;
     } else f.subcategory.value = lastSub;
   }
-  lastSub = f.subcategory.value;
+  lastSub = f.subcategory.value; showSubHint();
 };
 $('#fveh').onchange = initForm;
 // Fuel: fill in any two of amount, liters, price per liter and the third is calculated
@@ -670,6 +722,11 @@ $('#f').onsubmit = async e => {
     amount, currency: x.currency, rate, amountMkd: rate == null ? null : Math.round(amount * rate * 100) / 100,
     shop: x.shop || '', note: x.note || '', liters: isFuel ? +x.liters || null : null, pricePerLiter: isFuel ? +x.pricePerLiter || null : null,
     fullTank: isFuel && f.fullTank.checked };
+  if (x.category === 'Repairs' && x.subcategory) {
+    data.repairGroup = repairGroup(x.subcategory);
+    if (feature('repairs') && !presetOf(x.subcategory) && !liveShared('repairs').some(m => norm(m.label) === norm(x.subcategory)))
+      DB.suggestName('repairs', x.subcategory);
+  }
   if (x.category === 'Tires' && feature('tires') && x.tirePos) {
     data.tirePos = x.tirePos;
     data.tireBrand = (x.tireBrand === '__other' ? (x.tireBrandOther || '').trim() : x.tireBrand || '').slice(0, 40);
