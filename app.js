@@ -4,7 +4,9 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const money = n => Math.round(n || 0).toLocaleString() + ' MKD';
 const today = () => new Date().toISOString().slice(0, 10);
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
-const S = { vehicles: [], expenses: [], categories: [], reminders: [], shops: [], settings: {} };
+const S = { vehicles: [], expenses: [], categories: [], reminders: [], shops: [], settings: {}, config: {}, shared: [] };
+// Feature switches set on the admin page, e.g. feature('tires')
+const feature = k => !!((S.config.features || {})[k]);
 let current = localStorage.getItem('veh') || 'all', stop = null, loaded = {}, pending = false, cached = false;
 const filling = new Set();
 
@@ -41,15 +43,31 @@ DB.onUser(user => {
   if (!user) return;
   $('#who').textContent = 'Signed in as ' + user.email;
   loaded = {};
-  stop = DB.watch((name, data, fromCache, hasPending) => {
+  DB.loadSharedNames().then(l => { S.shared = l; });
+  const stopConfig = DB.watchConfig(c => { S.config = c; refresh(); });
+  const stopData = DB.watch((name, data, fromCache, hasPending) => {
     S[name] = data; loaded[name] = !fromCache || loaded[name];
     cached = fromCache; pending = hasPending;
     if (name === 'categories' && !fromCache && !data.length) seedCategories();
     if (name === 'settings' && !data.reminderEmail && user.email) DB.saveSettings({ reminderEmail: user.email });
     if (name === 'expenses') fillRates();
+    if (name === 'vehicles' && !fromCache) shareCustomModels();
     refresh();
   });
+  stop = () => { stopConfig(); stopData(); };
 });
+
+// Send each vehicle's own "Not listed?" model to the shared New names list (once per vehicle and name)
+async function shareCustomModels() {
+  if (!navigator.onLine || !DB.auth.currentUser) return;
+  const key = 'sharedModels:' + DB.auth.currentUser.uid;
+  let done = {}; try { done = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) {}
+  for (const v of S.vehicles.filter(v => v.model && v.model.custom && v.model.model)) {
+    const file = listFor(v.type), tag = (file || '') + '|' + v.model.model;
+    if (!file || done[v.id] === tag) continue;
+    if (await DB.suggestName(file, v.model.model)) { done[v.id] = tag; try { localStorage.setItem(key, JSON.stringify(done)); } catch (e) {} }
+  }
+}
 
 function seedCategories() {
   Object.entries(DB.DEFAULT_CATEGORIES).forEach(([c, subs]) => {
@@ -111,6 +129,12 @@ function searchModels(models, q) {
     .sort((a, b) => a.score - b.score || a.m.label.localeCompare(b.m.label))
     .slice(0, 8).map(x => x.m);
 }
+// Names riders added that are live: approved by the admin, or (automatic mode) added by enough different riders
+function liveShared(file) {
+  const auto = (S.config.approvalMode || 'auto') === 'auto', min = +S.config.threshold || 5;
+  return S.shared.filter(n => n.list === file && (n.status === 'live' || (auto && n.status === 'pending' && n.riderCount >= min)))
+    .map(n => ({ id: 'shared:' + n.id, label: n.text, brand: '', year: null, hay: norm(n.text), keys: [norm(n.text)], shared: true }));
+}
 const modelText = m => m ? (m.brand && !norm(m.label).startsWith(norm(m.brand)) ? m.brand + ' ' + m.label : m.label) : '';
 // Type-to-search model picker for a form with an input named modelSearch and a .mlist div
 function modelPicker(form, current) {
@@ -127,7 +151,7 @@ function modelPicker(form, current) {
       if (!MODELS[file]) list.innerHTML = '<div class="mopt"><small>Loading list…</small></div>';
       const models = await loadModels(file);
       if (input.value.trim() !== q) return;
-      res = searchModels(models, q);
+      res = searchModels([...models, ...liveShared(file)], q);
     }
     list.innerHTML = res.map((m, i) => `<div class="mopt" data-i="${i}">${esc(modelText(m))}${m.year ? ' <small>(' + m.year + ')</small>' : ''}</div>`).join('')
       + `<div class="mopt custom">Not listed? Use "${esc(q)}"</div>`;
@@ -273,7 +297,7 @@ function refresh() {
         newTxt !== oldTxt ? `model "${esc(oldTxt || 'none')}" → "${esc(newTxt || 'none')}"` : '',
         year !== (v.year || null) ? `year ${v.year || 'none'} → ${year || 'none'}` : ''].filter(Boolean);
       if (!changes.length) return;
-      if (await confirmBox('Change ' + changes.join('<br>') + '?')) DB.edit('vehicles', v.id, { name, type, model, year });
+      if (await confirmBox('Change ' + changes.join('<br>') + '?')) { DB.edit('vehicles', v.id, { name, type, model, year }); setTimeout(shareCustomModels, 1500); }
     };
   });
   document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
@@ -438,7 +462,7 @@ $('#fv').onsubmit = async e => {
   const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null,
     model: m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null });
   if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
-  e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); modelPicker(e.target);
+  e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); setTimeout(shareCustomModels, 1500); modelPicker(e.target);
 };
 $('#fc').onsubmit = e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));

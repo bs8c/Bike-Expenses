@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SM Bike Expenses – Admin</title>
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#e8590c">
+<meta name="robots" content="noindex">
+<style>
+[hidden]{display:none!important}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#121212;color:#eee}
+header{display:flex;gap:10px;align-items:center;padding:12px 16px;background:#1e1e1e;position:sticky;top:0;z-index:2}
+header h1{font-size:17px;margin:0;flex:1}header small{color:#aaa}
+main{padding:12px 16px;max-width:900px;margin:0 auto}
+section{background:#1a1a1a;border-radius:12px;padding:12px 14px;margin-bottom:14px}
+h2{font-size:16px;margin:0 0 8px;color:#e8590c}p.hint{color:#aaa;font-size:13px;margin:4px 0 10px}
+button,select,input{font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid #333;background:#2a2a2a;color:#eee}
+button{background:#e8590c;border:0;font-weight:600;cursor:pointer}button.ghost{background:#2a2a2a;font-weight:400}button.danger{background:#a61e1e}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.switch{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #262626}
+.switch:last-child{border-bottom:0}.switch small{display:block;color:#aaa}
+.switch input{width:22px;height:22px}
+.tabs button{background:#2a2a2a;font-weight:400}.tabs button.on{background:#e8590c;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #262626;vertical-align:middle}th{color:#aaa;font-weight:500}
+td.num{text-align:right}td.act{white-space:nowrap;text-align:right}td.act button{padding:5px 9px;font-size:13px;margin-left:4px}
+.badge{font-size:12px;padding:2px 7px;border-radius:10px;background:#333}.badge.live{background:#2f9e44}.badge.pending{background:#f08c00}.badge.hidden,.badge.merged{background:#555}
+.log{font-size:13px;color:#ccc}.log div{padding:6px 0;border-bottom:1px solid #262626}.log small{color:#888}
+#center{text-align:center;padding-top:20vh}code{background:#262626;padding:2px 6px;border-radius:4px;user-select:all;word-break:break-all}
+#modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
+#modal>div{background:#1e1e1e;border-radius:12px;padding:16px;max-width:420px;width:100%}
+#modal select{width:100%;margin:8px 0}
+</style>
+</head>
+<body>
+<header><h1>SM Bike Expenses · Admin</h1><small id="who"></small></header>
+
+<div id="center">
+  <div id="signedOut" hidden><p>Sign in with an admin Google account.</p><button id="signin">Sign in with Google</button></div>
+  <div id="denied" hidden>
+    <p><b>This account is not an admin.</b></p>
+    <p class="hint">To make it one, add its User ID to the admin line in the Firestore rules:</p>
+    <p><code id="myuid"></code></p>
+    <button class="ghost" id="signout2">Sign out</button>
+  </div>
+  <div id="loading"><p class="hint">Loading…</p></div>
+</div>
+
+<main id="admin" hidden>
+  <section>
+    <h2>Feature switches</h2>
+    <p class="hint">Turns features on or off for everyone, the next time they open the app. Data is never deleted.</p>
+    <div class="switch"><span>Tire tracking<small>Tire life and wear (coming soon)</small></span><input type="checkbox" data-feature="tires"></div>
+    <div class="switch"><span>Shared stats<small>Anonymous averages from all riders (coming soon)</small></span><input type="checkbox" data-feature="sharedStats"></div>
+  </section>
+
+  <section>
+    <h2>New names</h2>
+    <p class="hint">Models riders added with "Not listed?". The count is different riders, so one person can't push a name in.</p>
+    <div class="row">
+      <label>Approval
+        <select id="mode"><option value="auto">Automatic</option><option value="manual">Manual</option></select></label>
+      <label id="thrWrap">live at <input type="number" id="threshold" min="1" max="100" style="width:70px"> riders</label>
+    </div>
+    <div class="row tabs" style="margin-top:12px">
+      <button data-tab="pending" class="on">Pending</button><button data-tab="live">Live</button><button data-tab="hidden">Hidden &amp; merged</button>
+      <button class="ghost" id="reloadNames" style="margin-left:auto">↻ Refresh</button>
+    </div>
+    <table><thead><tr><th>Name</th><th>List</th><th class="num">Riders</th><th>Added</th><th>Status</th><th></th></tr></thead>
+      <tbody id="names"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Update vehicle lists</h2>
+    <p class="hint">Runs the Wikidata queries (motorcycles and cars) and downloads fresh <b>models.json</b> and <b>cars.json</b>. Upload both to GitHub to publish them. Each takes up to a minute.</p>
+    <div class="row"><button id="updMoto">Motorcycles → models.json</button><button id="updCars">Cars → cars.json</button></div>
+    <p class="hint" id="updStatus"></p>
+  </section>
+
+  <section>
+    <h2>Admin log</h2>
+    <p class="hint">Last 50 admin actions. Check now and then for anything you didn't do.</p>
+    <div class="log" id="log"></div>
+  </section>
+
+  <section>
+    <div class="row"><span class="hint" style="flex:1">Your User ID: <code id="myuid2"></code></span><button class="ghost" id="signout">Sign out</button></div>
+  </section>
+</main>
+
+<div id="modal" hidden><div id="mbox"></div></div>
+
+<script type="module">
+import { auth, db, signIn, onUser, logOut } from './db.js';
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, query, orderBy, limit, serverTimestamp }
+  from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const show = id => ['signedOut', 'denied', 'loading'].forEach(x => $('#' + x).hidden = x !== id);
+let config = {}, names = [], tab = 'pending';
+
+// ---------- Sign-in and admin check ----------
+$('#signin').onclick = () => signIn().catch(e => alert('Sign-in failed: ' + e.message));
+$('#signout').onclick = $('#signout2').onclick = () => logOut();
+onUser(async user => {
+  $('#admin').hidden = true; $('#center').hidden = false;
+  if (!user) { $('#who').textContent = ''; return show('signedOut'); }
+  $('#who').textContent = user.email; $('#myuid').textContent = $('#myuid2').textContent = user.uid;
+  show('loading');
+  try { await getDocs(query(collection(db, 'adminLog'), limit(1))); }   // only admins may read the log
+  catch (e) { return show('denied'); }
+  $('#center').hidden = true; $('#admin').hidden = false;
+  await loadConfig(); await loadNames(); loadLog();
+});
+
+// ---------- Helpers ----------
+async function log(action, detail = '') {
+  const u = auth.currentUser;
+  try { await addDoc(collection(db, 'adminLog'), { at: serverTimestamp(), by: u.uid, email: u.email, action, detail }); } catch (e) { console.warn(e); }
+  loadLog();
+}
+function confirmBox(msg, ok = 'OK', danger = false) {
+  return new Promise(res => {
+    $('#mbox').innerHTML = `<p>${msg}</p><div class="row" style="justify-content:flex-end"><button class="ghost" id="mno">Cancel</button><button id="myes" class="${danger ? 'danger' : ''}">${ok}</button></div>`;
+    $('#modal').hidden = false;
+    $('#mno').onclick = () => { $('#modal').hidden = true; res(false); };
+    $('#myes').onclick = () => { $('#modal').hidden = true; res(true); };
+  });
+}
+const fmtDate = ts => ts && ts.toDate ? ts.toDate().toLocaleString() : '';
+
+// ---------- Feature switches and approval mode (config/app) ----------
+const cfgRef = doc(db, 'config', 'app');
+async function loadConfig() {
+  const s = await getDoc(cfgRef); config = s.data() || {};
+  config.features = config.features || {};
+  document.querySelectorAll('[data-feature]').forEach(el => el.checked = !!config.features[el.dataset.feature]);
+  $('#mode').value = config.approvalMode || 'auto';
+  $('#threshold').value = config.threshold || 5;
+  $('#thrWrap').hidden = $('#mode').value !== 'auto';
+}
+document.querySelectorAll('[data-feature]').forEach(el => el.onchange = async () => {
+  const k = el.dataset.feature, on = el.checked, label = el.closest('.switch').querySelector('span').firstChild.textContent;
+  if (!await confirmBox(`Turn <b>${esc(label)}</b> ${on ? 'ON' : 'OFF'} for everyone?`, on ? 'Turn on' : 'Turn off', !on)) { el.checked = !on; return; }
+  await setDoc(cfgRef, { features: { [k]: on } }, { merge: true });
+  config.features[k] = on; log('feature', `${label} ${on ? 'on' : 'off'}`);
+});
+$('#mode').onchange = async e => {
+  const m = e.target.value, label = m === 'auto' ? 'Automatic' : 'Manual';
+  if (!await confirmBox(`Switch approval to <b>${label}</b>?` + (m === 'manual' ? '<br><small>Names already live stay live.</small>' : ''), 'Switch')) { e.target.value = config.approvalMode || 'auto'; return; }
+  await setDoc(cfgRef, { approvalMode: m }, { merge: true }); config.approvalMode = m;
+  $('#thrWrap').hidden = m !== 'auto'; renderNames(); log('approval mode', label);
+};
+$('#threshold').onchange = async e => {
+  const n = Math.max(1, Math.min(100, +e.target.value || 5)), old = config.threshold || 5;
+  if (n === old) return;
+  if (!await confirmBox(`Names go live at <b>${n}</b> different riders (was ${old})?`, 'Save')) { e.target.value = old; return; }
+  await setDoc(cfgRef, { threshold: n }, { merge: true }); config.threshold = n; renderNames(); log('threshold', `${old} → ${n}`);
+};
+
+// ---------- New names ----------
+async function loadNames() {
+  $('#names').innerHTML = '<tr><td colspan="6" class="hint">Loading…</td></tr>';
+  const snap = await getDocs(query(collection(db, 'names'), orderBy('createdAt', 'desc')));
+  names = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  renderNames();
+}
+$('#reloadNames').onclick = loadNames;
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab; document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b)); renderNames();
+});
+const autoLive = n => (config.approvalMode || 'auto') === 'auto' && n.status === 'pending' && (n.riderCount || 0) >= (config.threshold || 5);
+const listName = l => l === 'cars.json' ? '🚗 Cars' : '🏍️ Motorcycles';
+function renderNames() {
+  const rows = names.filter(n => tab === 'live' ? (n.status === 'live' || autoLive(n))
+    : tab === 'pending' ? (n.status === 'pending' && !autoLive(n)) : (n.status === 'hidden' || n.status === 'merged'));
+  $('#names').innerHTML = rows.map(n => {
+    const st = autoLive(n) ? 'live' : n.status, into = n.mergedInto ? names.find(x => x.id === n.mergedInto) : null;
+    const btn = [];
+    if (n.status !== 'live') btn.push(`<button data-act="approve" data-id="${n.id}">Approve</button>`);
+    if (n.status !== 'hidden') btn.push(`<button class="ghost" data-act="hide" data-id="${n.id}">Hide</button>`);
+    if (n.status !== 'merged') btn.push(`<button class="ghost" data-act="merge" data-id="${n.id}">Merge</button>`);
+    if (n.status === 'hidden' || n.status === 'merged') btn.push(`<button class="ghost" data-act="restore" data-id="${n.id}">Restore</button>`);
+    return `<tr><td><b>${esc(n.text)}</b>${into ? `<br><small class="hint">→ ${esc(into.text)}</small>` : ''}</td><td>${listName(n.list)}</td>
+      <td class="num">${n.riderCount || 0}</td><td><small>${esc(fmtDate(n.createdAt))}</small></td>
+      <td><span class="badge ${st}">${st}${autoLive(n) ? ' (auto)' : ''}</span></td><td class="act">${btn.join('')}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="hint">Nothing here.</td></tr>';
+  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b.dataset.act, names.find(n => n.id === b.dataset.id)));
+}
+async function setStatus(n, status, extra = {}) {
+  await updateDoc(doc(db, 'names', n.id), { status, mergedInto: null, ...extra });
+  Object.assign(n, { status, mergedInto: null, ...extra }); renderNames();
+}
+async function act(a, n) {
+  if (a === 'approve' && await confirmBox(`Make <b>${esc(n.text)}</b> live for everyone?`, 'Approve')) { await setStatus(n, 'live'); log('approve', n.text); }
+  if (a === 'hide' && await confirmBox(`Hide <b>${esc(n.text)}</b>? Riders who already use it keep it on their own vehicle.`, 'Hide', true)) { await setStatus(n, 'hidden'); log('hide', n.text); }
+  if (a === 'restore' && await confirmBox(`Move <b>${esc(n.text)}</b> back to pending?`, 'Restore')) { await setStatus(n, 'pending'); log('restore', n.text); }
+  if (a === 'merge') {
+    const targets = names.filter(x => x.id !== n.id && x.list === n.list && x.status !== 'merged' && x.status !== 'hidden');
+    if (!targets.length) return alert('No other name in the same list to merge into.');
+    $('#mbox').innerHTML = `<p>Merge <b>${esc(n.text)}</b> into:</p>
+      <select id="mtarget">${targets.map(t => `<option value="${t.id}">${esc(t.text)} (${t.riderCount || 0})</option>`).join('')}</select>
+      <p class="hint">The merged name disappears from search; riders find the target name instead.</p>
+      <div class="row" style="justify-content:flex-end"><button class="ghost" id="mno">Cancel</button><button id="myes">Merge</button></div>`;
+    $('#modal').hidden = false;
+    $('#mno').onclick = () => $('#modal').hidden = true;
+    $('#myes').onclick = async () => {
+      const t = names.find(x => x.id === $('#mtarget').value); $('#modal').hidden = true;
+      await updateDoc(doc(db, 'names', n.id), { status: 'merged', mergedInto: t.id });
+      Object.assign(n, { status: 'merged', mergedInto: t.id }); renderNames(); log('merge', `${n.text} → ${t.text}`);
+    };
+  }
+}
+
+// ---------- Update vehicle lists from Wikidata ----------
+const QUERY = cls => `SELECT ?model ?modelLabel ?brandLabel (MIN(?y) AS ?year)
+       (GROUP_CONCAT(DISTINCT ?alias; separator="|") AS ?aliases) WHERE {
+  ?model wdt:P31/wdt:P279* wd:${cls} .
+  OPTIONAL { ?model wdt:P176 ?maker . }
+  OPTIONAL { ?model wdt:P1716 ?brandP . }
+  BIND(COALESCE(?brandP, ?maker) AS ?brand)
+  OPTIONAL { ?model wdt:P571 ?start . BIND(YEAR(?start) AS ?y) }
+  OPTIONAL { ?model skos:altLabel ?alias . FILTER(LANG(?alias) = "en") }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul,de,fr,it".
+    ?model rdfs:label ?modelLabel . ?brand rdfs:label ?brandLabel . }
+}
+GROUP BY ?model ?modelLabel ?brandLabel
+ORDER BY ?brandLabel ?modelLabel`;
+async function updateList(cls, file, label, btn) {
+  const status = $('#updStatus');
+  document.querySelectorAll('#updMoto,#updCars').forEach(b => b.disabled = true);
+  status.textContent = `Running the ${label} query on Wikidata… (up to a minute)`;
+  try {
+    const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(QUERY(cls)),
+      { headers: { Accept: 'application/sparql-results+json' } });
+    if (!r.ok) throw new Error('Wikidata answered ' + r.status + (r.status >= 500 ? ' (probably a timeout; try again later)' : ''));
+    const rows = (await r.json()).results.bindings.map(b => {
+      const o = {}; ['model', 'modelLabel', 'brandLabel', 'year', 'aliases'].forEach(k => { if (b[k]) o[k] = b[k].value; }); return o;
+    });
+    let old = 0; try { old = (await (await fetch(file, { cache: 'no-store' })).json()).length; } catch (e) {}
+    if (rows.length < old * 0.8 && !await confirmBox(`The new ${label} list has <b>${rows.length}</b> models, a lot fewer than the current ${old}. Download it anyway?`, 'Download'))
+      { status.textContent = 'Cancelled.'; return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(rows)], { type: 'application/json' })); a.download = file; a.click();
+    status.innerHTML = `Downloaded <b>${file}</b>: ${rows.length} models (was ${old || 'unknown'}). Upload it to GitHub to publish.`;
+    log('vehicle list', `${file}: ${old} → ${rows.length}`);
+  } catch (e) { status.textContent = 'Failed: ' + e.message; }
+  finally { document.querySelectorAll('#updMoto,#updCars').forEach(b => b.disabled = false); }
+}
+$('#updMoto').onclick = () => updateList('Q23866334', 'models.json', 'motorcycle');
+$('#updCars').onclick = () => updateList('Q3231690', 'cars.json', 'car');
+
+// ---------- Admin log ----------
+async function loadLog() {
+  try {
+    const snap = await getDocs(query(collection(db, 'adminLog'), orderBy('at', 'desc'), limit(50)));
+    $('#log').innerHTML = snap.docs.map(d => { const x = d.data();
+      return `<div><b>${esc(x.action)}</b> ${esc(x.detail)}<br><small>${esc(fmtDate(x.at))} · ${esc(x.email)}</small></div>`; }).join('')
+      || '<div class="hint">No actions yet.</div>';
+  } catch (e) { $('#log').textContent = 'Could not load the log.'; }
+}
+</script>
+</body>
+</html>

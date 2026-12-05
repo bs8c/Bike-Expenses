@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc,
-  onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+  onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp, getDoc, getDocs, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCOLM3lUZmv2WN5aC_yjAFvP9-GKtz6H0A',
@@ -15,6 +15,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+export { db };
 
 export const signIn = () => signInWithPopup(auth, new GoogleAuthProvider());
 export const onUser = cb => onAuthStateChanged(auth, cb);
@@ -99,6 +100,46 @@ export function writeMany(items) {
     items.slice(i, i + 400).forEach(([n, id, data]) => b.update(ref(n, id), { ...data, ...stamp() }));
     b.commit().catch(warn);
   }
+}
+
+// ---------- Shared: app settings (feature switches) and the New names list ----------
+// config/app is set from the admin page: { features: { tires, sharedStats }, approvalMode: 'auto' | 'manual', threshold: 5 }
+export function watchConfig(cb) {
+  return onSnapshot(doc(db, 'config', 'app'), s => cb(s.data() || {}), () => cb({}));
+}
+
+// Live and pending names riders added, cached on the phone for 12 hours to keep reads low
+const NAMES_CACHE = 'sharedNames:v1';
+export async function loadSharedNames(force = false) {
+  if (!force) {
+    try { const c = JSON.parse(localStorage.getItem(NAMES_CACHE)); if (c && Date.now() - c.at < 12 * 3600e3) return c.list; } catch (e) {}
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'names'), where('status', 'in', ['live', 'pending'])));
+    const list = snap.docs.map(d => { const x = d.data(); return { id: d.id, text: x.text, list: x.list, status: x.status, riderCount: x.riderCount || 0 }; });
+    try { localStorage.setItem(NAMES_CACHE, JSON.stringify({ at: Date.now(), list })); } catch (e) {}
+    return list;
+  } catch (e) { console.warn(e); return []; }
+}
+
+// Counts this rider once for a custom model name ("Not listed?") in the shared New names list
+const keyOf = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 80);
+export async function suggestName(list, text) {
+  text = String(text || '').trim().slice(0, 80);
+  const key = keyOf(text);
+  if (!key || !list || !navigator.onLine) return false;
+  const id = (list === 'cars.json' ? 'car-' : 'moto-') + key;
+  const nRef = doc(db, 'names', id), rRef = doc(db, 'names', id, 'riders', uid());
+  try {
+    const [n, r] = await Promise.all([getDoc(nRef), getDoc(rRef)]);
+    if (r.exists()) return true;
+    const b = writeBatch(db);
+    b.set(rRef, { at: serverTimestamp() });
+    if (n.exists()) b.update(nRef, { riderCount: increment(1) });
+    else b.set(nRef, { type: 'vehicle', text, key, list, status: 'pending', riderCount: 1, createdAt: serverTimestamp(), createdBy: uid() });
+    await b.commit();
+    return true;
+  } catch (e) { console.warn('Could not share the new name', e); return false; }
 }
 
 // Exchange rate to MKD for a date; null when offline (filled in later)
