@@ -95,7 +95,7 @@ function show(id) {
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== id);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.s === id));
 }
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.s));
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { show(b.dataset.s); if (b.dataset.s === 'explore') openExplore(); });
 $('#veh').onchange = e => { current = e.target.value; localStorage.setItem('veh', current); refresh(); };
 
 const icon = t => (DB.VEHICLE_TYPES[t] || DB.VEHICLE_TYPES.other).split(' ')[0];
@@ -138,7 +138,7 @@ function liveShared(file) {
 }
 const modelText = m => m ? (m.brand && !norm(m.label).startsWith(norm(m.brand)) ? m.brand + ' ' + m.label : m.label) : '';
 // Type-to-search model picker for a form with an input named modelSearch and a .mlist div
-function modelPicker(form, current) {
+function modelPicker(form, current, onPick) {
   const input = form.modelSearch, list = form.querySelector('.mlist');
   let picked = current || null;
   input.value = picked ? picked.text : ''; list.innerHTML = '';
@@ -161,6 +161,7 @@ function modelPicker(form, current) {
       picked = m ? { id: m.id, brand: m.brand, model: m.label, text: modelText(m) } : { id: null, brand: '', model: q, text: q, custom: true };
       input.value = picked.text; list.innerHTML = '';
       if (form.name && !form.name.value.trim()) form.name.value = picked.text;
+      if (onPick) onPick(picked);
     });
   };
   input.oninput = run;
@@ -197,35 +198,79 @@ const sharing = () => S.settings.shareStats !== false;
 let contribTimer = null;
 function scheduleContrib() { clearTimeout(contribTimer); contribTimer = setTimeout(syncContributions, 3000); }
 // Keeps this rider's anonymous records up to date; writes only when the numbers changed
+const NOTICE_V = 2;   // bump when sharing covers something new, so riders see the notice again
+const noticeSeen = () => (S.settings.shareNoticeV || (S.settings.shareNoticeSeen ? 1 : 0)) >= NOTICE_V;
 async function syncContributions() {
   const u = DB.auth.currentUser;
-  if (!u || !navigator.onLine || !S.configLoaded || !feature('sharedStats') || !loaded.vehicles || !loaded.expenses || !loaded.settings) return;
-  if (!S.settings.shareNoticeSeen) return showShareNotice();
+  const fuelOn = feature('sharedStats'), detOn = feature('tires') || feature('repairs');
+  if (!u || !navigator.onLine || !S.configLoaded || !(fuelOn || detOn) || !loaded.vehicles || !loaded.expenses || !loaded.settings) return;
+  if (!noticeSeen()) return showShareNotice();
   const lsk = 'contrib:' + u.uid;
   let prev = {}; try { prev = JSON.parse(localStorage.getItem(lsk)) || {}; } catch (e) {}
-  const want = {};
-  if (sharing()) S.vehicles.forEach(v => {
-    const k = modelKey(v); if (!k) return;
-    const st = vehicleStats(v.id); if (!st.fillups) return;
-    if (!want[k] || st.km > want[k].km) want[k] = st;   // two vehicles of the same model: keep the one with more km
-  });
-  for (const k of Object.keys(prev)) if (!want[k] && await DB.removeContribution(k)) delete prev[k];
-  for (const [k, st] of Object.entries(want)) {
-    const j = JSON.stringify(st);
-    if (prev[k] !== j && await DB.saveContribution(k, st)) { prev[k] = j; delete statsMemo[k]; }
+  // Fuel averages (one record per model: the vehicle with the most km)
+  if (fuelOn) {
+    const want = {};
+    if (sharing()) S.vehicles.forEach(v => {
+      const k = modelKey(v); if (!k) return;
+      const st = vehicleStats(v.id); if (!st.fillups) return;
+      if (!want[k] || st.km > want[k].km) want[k] = st;
+    });
+    for (const k of Object.keys(prev).filter(k => !k.startsWith('d:'))) if (!want[k] && await DB.removeContribution(k)) delete prev[k];
+    for (const [k, st] of Object.entries(want)) {
+      const j = JSON.stringify(st);
+      if (prev[k] !== j && await DB.saveContribution(k, st)) { prev[k] = j; delete statsMemo[k]; }
+    }
+  }
+  // Tire life and repairs (one record per model, all vehicles of that model together)
+  if (detOn) {
+    const want = {};
+    if (sharing()) S.vehicles.forEach(v => {
+      const k = modelKey(v); if (!k) return;
+      const d = vehicleDetails(v.id), w = want[k] || (want[k] = { tires: [], repairs: [] });
+      w.tires.push(...d.tires); w.repairs.push(...d.repairs);
+    });
+    Object.entries(want).forEach(([k, w]) => {
+      w.tires = w.tires.slice(-40); w.repairs = w.repairs.slice(-60);
+      if (!w.tires.length && !w.repairs.length) delete want[k];
+    });
+    for (const pk of Object.keys(prev).filter(k => k.startsWith('d:'))) {
+      const k = pk.slice(2); if (!want[k] && await DB.removeDetails(k)) delete prev[pk];
+    }
+    for (const [k, w] of Object.entries(want)) {
+      const j = JSON.stringify(w);
+      if (prev['d:' + k] !== j && await DB.saveDetails(k, w)) prev['d:' + k] = j;
+    }
   }
   try { localStorage.setItem(lsk, JSON.stringify(prev)); } catch (e) {}
+}
+// Tire life (km between two tire changes on the same wheel) and repairs (name + odometer) for one vehicle
+function tireHistory(vid) {
+  const fits = S.expenses.filter(e => e.vehicleId === vid && e.tirePos && +e.odometer).sort((a, b) => a.odometer - b.odometer);
+  const lives = [], cur = {};
+  for (const e of fits) for (const p of (e.tirePos === 'both' ? ['front', 'rear'] : [e.tirePos])) {
+    const prevFit = cur[p], km = prevFit ? e.odometer - prevFit.odometer : 0;
+    if (prevFit && km >= 100 && km < 200000) lives.push({ p, b: prevFit.tireBrand || '', m: prevFit.tireModel || '', km });
+    cur[p] = e;
+  }
+  return { lives, current: cur };
+}
+function vehicleDetails(vid) {
+  const tires = tireHistory(vid).lives;
+  const repairs = S.expenses.filter(e => e.vehicleId === vid && e.category === 'Repairs' && e.subcategory && +e.odometer)
+    .sort((a, b) => a.odometer - b.odometer).map(e => ({ n: String(e.subcategory).slice(0, 60), km: +e.odometer }));
+  return { tires, repairs };
 }
 let noticeOpen = false;
 function showShareNotice() {
   if (noticeOpen || !$('#modal').hidden) return;
   noticeOpen = true;
-  modal(`<h3 style="margin-top:0">🌍 Shared fuel stats</h3>
-    <p>To show averages like <i>"riders with your bike average 4.9 L/100 km"</i>, the app shares your <b>fuel averages</b> per vehicle model:
-    L/100 km, km logged and number of fill-ups.</p>
-    <p><small>Never your name, email, dates, places or prices. You can turn this off any time in Settings → Sharing.</small></p>
+  modal(`<h3 style="margin-top:0">🌍 Shared stats</h3>
+    <p>To show things like <i>"riders with your bike average 4.9 L/100 km"</i>, how long tires last and common repairs,
+    the app shares per vehicle model: your <b>fuel averages</b> (L/100 km, km logged, number of fill-ups),
+    <b>tire life</b> (brand, model and km lasted) and <b>repairs</b> (repair name and odometer).</p>
+    <p><small>Never your name, email, dates, places, prices or notes. You can turn this off any time in Settings → Sharing.</small></p>
     <div class="row"><button class="ghost" id="mno">Turn off sharing</button><button id="myes">OK, share</button></div>`);
-  const done = on => { closeModal(); noticeOpen = false; DB.saveSettings({ shareNoticeSeen: true, shareStats: on }); };
+  const done = on => { closeModal(); noticeOpen = false; DB.saveSettings({ shareNoticeSeen: true, shareNoticeV: NOTICE_V, shareStats: on }); };
   $('#mno').onclick = () => done(false);
   $('#myes').onclick = () => done(true);
 }
@@ -240,7 +285,7 @@ async function renderShared() {
   const st = await statsMemo[key];
   if (current !== v.id) return;
   const mine = vehicleStats(v.id).consumption;
-  if (!st) { box.innerHTML = `<small>🌍 Riders with ${label}</small><span>Shared stats need internet.</span>`; delete statsMemo[key]; return; }
+  if (!st || st.error) { box.innerHTML = `<small>🌍 Riders with ${label}</small><span>${st ? `Couldn't load shared stats (${esc(st.error)}).` : 'Shared stats need internet.'}</span>`; delete statsMemo[key]; return; }
   if (st.riders < min) { box.innerHTML = `<small>🌍 Riders with ${label}</small><span>${st.riders ? `Not enough riders yet (${st.riders} of ${min}).` : 'No one has shared stats for this model yet.'}</span>`; return; }
   const avg = st.consRiders >= min && st.consumption ? st.consumption.toFixed(2) + ' L/100 km' : '–';
   box.innerHTML = `<small>🌍 Riders with ${label}</small><b>${avg}</b>
@@ -248,13 +293,91 @@ async function renderShared() {
 }
 $('#shareStats').onchange = async e => {
   const on = e.target.checked;
-  const msg = on ? 'Share your fuel averages anonymously again?'
-    : 'Stop sharing? Your anonymous averages are removed from the shared stats. You still see other riders\' averages.';
+  const msg = on ? 'Share your fuel, tire and repair stats anonymously again?'
+    : 'Stop sharing? Your anonymous fuel, tire and repair stats are removed from the shared stats. You still see other riders\' stats.';
   if (!await confirmBox(msg, on ? 'Share' : 'Stop sharing', !on)) { e.target.checked = !on; return; }
-  DB.saveSettings({ shareStats: on, shareNoticeSeen: true });
-  if (!on) { const keys = new Set(S.vehicles.map(modelKey).filter(Boolean)); keys.forEach(k => DB.removeContribution(k)); }
+  DB.saveSettings({ shareStats: on, shareNoticeSeen: true, shareNoticeV: NOTICE_V });
+  if (!on) { const keys = new Set(S.vehicles.map(modelKey).filter(Boolean)); keys.forEach(k => { DB.removeContribution(k); DB.removeDetails(k); }); }
   S.settings.shareStats = on; scheduleContrib();
 };
+
+// ---------- Explore: shared stats for any model ----------
+const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+const kmTxt = n => Math.round(n).toLocaleString() + ' km';
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+let exploreSeq = 0;
+async function showExplore(type, picked) {
+  const box = $('#xres'), seq = ++exploreSeq;
+  const key = picked && modelKey({ type, model: { id: picked.id, model: picked.model } });
+  if (!key) { box.innerHTML = '<p><small>Pick a motorcycle, scooter, car or truck model to see shared stats.</small></p>'; return; }
+  if (!navigator.onLine) { box.innerHTML = '<p><small>Explore needs internet.</small></p>'; return; }
+  box.innerHTML = '<p><small>Loading…</small></p>';
+  const [fuel, det] = await Promise.all([feature('sharedStats') ? DB.getModelStats(key) : null,
+    (feature('tires') || feature('repairs')) ? DB.getModelDetails(key) : null]);
+  if (seq !== exploreSeq) return;
+  const min = +S.config.statsMin || 1, cards = [`<h3 style="margin:14px 0 4px">${esc(picked.text)}</h3>`];
+  if (feature('sharedStats')) {
+    let body;
+    if (!fuel || fuel.error) body = `<small>Couldn't load fuel stats${fuel ? ' (' + esc(fuel.error) + ')' : ''}.</small>`;
+    else if (fuel.riders < min) body = '<small>No fuel stats shared for this model yet.</small>';
+    else body = `<div class="xrow"><span>Average consumption</span><b>${fuel.consRiders >= min && fuel.consumption ? fuel.consumption.toFixed(2) + ' L/100 km' : '–'}</b></div>
+      <div class="xrow"><span>Riders sharing</span><b>${fuel.riders}</b></div>
+      <div class="xrow"><span>Fill-ups in total</span><b>${fuel.fillups.toLocaleString()}</b></div>
+      <div class="xrow"><span>Distance logged</span><b>${kmTxt(fuel.km)}</b></div>`;
+    cards.push(`<div class="xcard"><h4>⛽ Fuel</h4>${body}</div>`);
+  }
+  const docs = det && !det.error ? det : [];
+  if (feature('tires')) {
+    let body;
+    const all = docs.flatMap(d => d.tires.map(t => ({ ...t, rider: d })));
+    if (det && det.error) body = `<small>Couldn't load tire stats (${esc(det.error)}).</small>`;
+    else if (!all.length) body = '<small>No tire life shared for this model yet.</small>';
+    else {
+      const pos = p => { const l = all.filter(t => t.p === p); return l.length ? `${kmTxt(median(l.map(t => t.km)))} <small>(${plural(new Set(l.map(t => t.rider)).size, 'rider')})</small>` : '–'; };
+      const groups = {};
+      all.filter(t => t.b || t.m).forEach(t => {
+        const k = norm(t.b + ' ' + t.m), g = groups[k] || (groups[k] = { name: (t.b + ' ' + t.m).trim(), kms: [], riders: new Set(), p: new Set() });
+        g.kms.push(t.km); g.riders.add(t.rider); g.p.add(t.p);
+      });
+      const top = Object.values(groups).sort((a, b) => b.riders.size - a.riders.size || b.kms.length - a.kms.length).slice(0, 6);
+      body = `<div class="xrow"><span>Front tire lasts</span><b>${pos('front')}</b></div><div class="xrow"><span>Rear tire lasts</span><b>${pos('rear')}</b></div>
+        ${top.length ? '<p><small>Tires riders used (typical km):</small></p>' + top.map(g =>
+          `<div class="xrow"><span>${esc(g.name)} <small>${[...g.p].join(' & ')}</small></span><b>${kmTxt(median(g.kms))} <small>(${plural(g.riders.size, 'rider')})</small></b></div>`).join('') : ''}`;
+    }
+    cards.push(`<div class="xcard"><h4>🛞 Tires</h4>${body}</div>`);
+  }
+  if (feature('repairs')) {
+    let body;
+    if (det && det.error) body = `<small>Couldn't load repairs (${esc(det.error)}).</small>`;
+    else {
+      const groups = {};
+      docs.forEach(d => d.repairs.forEach(r => {
+        const k = norm(r.n); if (!k) return;
+        const g = groups[k] || (groups[k] = { name: r.n, kms: [], riders: new Set() });
+        g.kms.push(r.km); g.riders.add(d);
+      }));
+      const top = Object.values(groups).sort((a, b) => b.riders.size - a.riders.size || b.kms.length - a.kms.length).slice(0, 10);
+      body = top.length ? top.map(g => `<div class="xrow"><span>${esc(g.name)} <small>${plural(g.riders.size, 'rider')}</small></span><b>~${kmTxt(median(g.kms))}</b></div>`).join('')
+        + '<p><small>km = typical odometer reading when the repair was done.</small></p>' : '<small>No repairs shared for this model yet.</small>';
+    }
+    cards.push(`<div class="xcard"><h4>🔧 Common repairs</h4>${body}</div>`);
+  }
+  box.innerHTML = cards.join('');
+}
+function initExplore() {
+  const f = $('#fx');
+  f.type.innerHTML = ['motorcycle', 'scooter', 'car', 'truck'].map(k => `<option value="${k}">${DB.VEHICLE_TYPES[k]}</option>`).join('');
+  modelPicker(f, null, p => showExplore(f.type.value, p));
+  f.onsubmit = e => { e.preventDefault(); const m = f.getModel(); if (m) showExplore(f.type.value, m); };
+}
+// Opening Explore with a vehicle selected shows that vehicle's model straight away
+function openExplore() {
+  const v = current !== 'all' && S.vehicles.find(x => x.id === current), f = $('#fx');
+  if (v && v.model && ['motorcycle', 'scooter', 'car', 'truck'].includes(v.type) && !f.modelSearch.value) {
+    f.type.value = v.type; f.modelSearch.value = vModelText(v);
+    showExplore(v.type, { ...v.model, text: vModelText(v) });
+  }
+}
 
 // ---------- Period filter ----------
 let period = localStorage.getItem('period') || 'all';
@@ -395,7 +518,10 @@ function refresh() {
       ...S.expenses.filter(x => x.vehicleId === v.id).map(x => ['expenses', x.id, { deleted: true }]),
       ...S.reminders.filter(r => r.vehicleId === v.id).map(r => ['reminders', r.id, { deleted: true }])]);
   });
-  $('#shareBox').hidden = !feature('sharedStats'); $('#shareStats').checked = sharing();
+  const anyShare = feature('sharedStats') || feature('tires') || feature('repairs');
+  $('#shareBox').hidden = !anyShare; $('#shareStats').checked = sharing();
+  $('#navExplore').hidden = !(feature('explore') && anyShare);
+  if ($('#navExplore').hidden && !$('#explore').hidden) show('home');
   renderShared();
   initForm();
 }
@@ -410,7 +536,8 @@ function showDetails(id) {
     ${row('Amount', (+e.amount).toLocaleString() + ' ' + e.currency)}
     ${e.currency !== 'MKD' ? row('Rate to MKD', e.rate == null ? 'pending' : e.rate) + row('In MKD', e.amountMkd == null ? 'pending' : money(e.amountMkd)) : ''}
     ${row('Shop / station', e.shop)}${row('Liters', e.liters)}${row('Price per liter', e.pricePerLiter)}
-    ${e.category === 'Fuel' ? row('Full tank', e.fullTank ? 'Yes' : 'No') : ''}${row('Note', e.note)}</table>
+    ${e.category === 'Fuel' ? row('Full tank', e.fullTank ? 'Yes' : 'No') : ''}
+    ${e.tirePos ? row('Tire', ({ front: 'Front', rear: 'Rear', both: 'Front & rear' })[e.tirePos] + (e.tireBrand || e.tireModel ? ' · ' + [e.tireBrand, e.tireModel].filter(Boolean).join(' ') : '')) : ''}${row('Note', e.note)}</table>
     <button class="ghost" id="mclose">Close</button>`);
   $('#mclose').onclick = closeModal;
 }
@@ -459,9 +586,21 @@ function initForm() {
   if (document.activeElement !== $('#fe').email) $('#fe').email.value = S.settings.reminderEmail || '';
   onCategory();
 }
+// Tire fields: brand list + Other, model suggestions from your own tires and shared tire records
+function initTireFields() {
+  $('#tbrand').innerHTML = '<option value="">Brand…</option>' + DB.TIRE_BRANDS.map(b => `<option>${b}</option>`).join('') + '<option value="__other">Other…</option>';
+  $('#tbrand').onchange = () => { $('#tbrandOther').hidden = $('#tbrand').value !== '__other'; tireModelOptions(); };
+}
+function tireModelOptions() {
+  const f = $('#f'), b = f.tireBrand.value === '__other' ? f.tireBrandOther.value.trim() : f.tireBrand.value;
+  const names = new Set(S.expenses.filter(e => e.tireModel && (!b || e.tireBrand === b)).map(e => e.tireModel));
+  $('#tmodels').innerHTML = [...names].sort().map(n => `<option>${esc(n)}</option>`).join('');
+}
 function onCategory() {
   const f = $('#f'), cat = f.category.value, isFuel = cat === 'Fuel';
   $('#fuel').hidden = !isFuel;
+  $('#tirebox').hidden = !(cat === 'Tires' && feature('tires'));
+  tireModelOptions();
   const sel = $('#sub'), keepSub = sel.value;
   const subs = [...new Set(S.categories.filter(c => c.category === cat && c.subcategory).map(c => c.subcategory))];
   sel.innerHTML = '<option value="">None</option>' + subs.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="__new">＋ Add new subcategory…</option>';
@@ -531,13 +670,18 @@ $('#f').onsubmit = async e => {
     amount, currency: x.currency, rate, amountMkd: rate == null ? null : Math.round(amount * rate * 100) / 100,
     shop: x.shop || '', note: x.note || '', liters: isFuel ? +x.liters || null : null, pricePerLiter: isFuel ? +x.pricePerLiter || null : null,
     fullTank: isFuel && f.fullTank.checked };
+  if (x.category === 'Tires' && feature('tires') && x.tirePos) {
+    data.tirePos = x.tirePos;
+    data.tireBrand = (x.tireBrand === '__other' ? (x.tireBrandOther || '').trim() : x.tireBrand || '').slice(0, 40);
+    data.tireModel = (x.tireModel || '').trim().slice(0, 60);
+  }
   DB.add('expenses', data);
   if (data.shop) DB.put('shops', slug(data.shop), { name: data.shop, type: isFuel ? 'station' : 'shop' });
   if (x.subcategory && !S.categories.some(c => c.category === x.category && c.subcategory === x.subcategory))
     DB.put('categories', slug(x.category + '-' + x.subcategory), { category: x.category, subcategory: x.subcategory });
   if (x.serviceDone) DB.edit('reminders', x.serviceDone, { lastDate: x.date, lastKm: +x.odometer || null });
   const keep = { v: x.vehicleId, c: x.category, cur: x.currency };
-  f.reset(); fuelEdits = []; f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
+  f.reset(); fuelEdits = []; $('#tbrandOther').hidden = true; f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
   show('home');
 };
 
@@ -613,5 +757,5 @@ $('#importFile').onchange = async e => {
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-modelPicker($('#fv')); loadModels();
+modelPicker($('#fv')); loadModels(); initTireFields(); initExplore();
 show('home');

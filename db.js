@@ -2,7 +2,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc,
   onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp, getDoc, getDocs, increment,
-  deleteDoc, getAggregateFromServer, count, average, sum } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+  deleteDoc, getAggregateFromServer, count, average, sum, limit } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCOLM3lUZmv2WN5aC_yjAFvP9-GKtz6H0A',
@@ -164,7 +164,25 @@ export async function getModelStats(key, force = false) {
     const s = { riders: a.data().riders, fillups: a.data().fillups || 0, km: a.data().km || 0, consRiders: b.data().n, consumption: b.data().avg };
     try { localStorage.setItem(STATS_CACHE + key, JSON.stringify({ at: Date.now(), s })); } catch (e) {}
     return s;
-  } catch (e) { console.warn(e); return null; }
+  } catch (e) { console.warn(e); return { error: e.code || e.message || 'unknown error' }; }
+}
+
+// Tire life and repairs per model: one record per rider, { tires: [{p, b, m, km}], repairs: [{n, km}] }
+export const saveDetails = (key, data) =>
+  setDoc(doc(db, 'modelStats', key, 'details', uid()), { ...data, updatedAt: serverTimestamp() }).then(ok, fail);
+export const removeDetails = key => deleteDoc(doc(db, 'modelStats', key, 'details', uid())).then(ok, fail);
+// All riders' tire and repair records for one model (up to 300), cached on the phone for 6 hours
+const DET_CACHE = 'modelDetails:v1:';
+export async function getModelDetails(key, force = false) {
+  if (!force) {
+    try { const c = JSON.parse(localStorage.getItem(DET_CACHE + key)); if (c && Date.now() - c.at < 6 * 3600e3) return c.list; } catch (e) {}
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'modelStats', key, 'details'), limit(300)));
+    const list = snap.docs.map(d => { const x = d.data(); return { tires: x.tires || [], repairs: x.repairs || [] }; });
+    try { localStorage.setItem(DET_CACHE + key, JSON.stringify({ at: Date.now(), list })); } catch (e) {}
+    return list;
+  } catch (e) { console.warn(e); return { error: e.code || e.message || 'unknown error' }; }
 }
 
 // Exchange rate to MKD for a date; null when offline (filled in later)
@@ -188,6 +206,10 @@ export const CURRENCIES = ('MKD EUR USD GBP CHF RSD BGN ALL BAM HUF RON CZK PLN 
   'AED SAR QAR KWD BHD OMR JOD ILS LBP SYP YER EGP MAD DZD TND LYD ' +
   'ZAR NGN KES GHS ETB TZS UGX RWF BIF XOF XAF ZMW MWK MZN AOA NAD BWP SZL LSL MGA MUR SCR SOS SDG SSP ERN DJF CDF GMD GNF SLE LRD CVE STN KMF MRU ' +
   'AUD NZD FJD PGK WST TOP VUV SBD XPF').split(' ');
+
+export const TIRE_BRANDS = ['Michelin', 'Pirelli', 'Metzeler', 'Bridgestone', 'Continental', 'Dunlop', 'Avon', 'Heidenau', 'Mitas',
+  'Shinko', 'Kenda', 'Maxxis', 'Anlas', 'IRC', 'Goodyear', 'Hankook', 'Nokian', 'Yokohama', 'Kumho', 'Toyo', 'Falken', 'Nexen',
+  'Firestone', 'BFGoodrich', 'Vredestein', 'Sava', 'Tigar'];
 
 export const VEHICLE_TYPES = { motorcycle: '🏍️ Motorcycle', car: '🚗 Car', truck: '🚚 Truck', scooter: '🛵 Scooter', bicycle: '🚲 Bicycle', other: '🚙 Other' };
 

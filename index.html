@@ -38,6 +38,10 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 #modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
 #modal>div{background:#1e1e1e;border-radius:12px;padding:16px;max-width:380px;width:100%}
 #shared{margin-top:8px;border-left:4px solid #4dabf7}#shared small{display:block;color:#aaa}#shared b{display:block;font-size:20px;margin:2px 0}
+.xcard{background:#1e1e1e;border-radius:10px;padding:12px;margin-top:10px}.xcard h4{margin:0 0 8px}
+.xrow{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #262626}.xrow:last-child{border-bottom:0}
+.xrow small,.xcard p small{color:#aaa}.xcard p{margin:8px 0 2px}
+nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Desktop layout (PC browsers, 900 px and wider) */
 @media (min-width:900px){
   body{padding-bottom:0}
@@ -53,7 +57,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
   .period,#history .row{max-width:520px}
   #list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
   #list .item{margin:0}
-  #f,#fr,#settings{max-width:640px}
+  #f,#fr,#settings,#explore{max-width:640px}
   #modal>div{max-width:460px}
 }
 </style>
@@ -91,6 +95,13 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
       <label>Price per liter<input type="number" step="0.001" name="pricePerLiter" inputmode="decimal"></label></div>
       <label class="chk"><input type="checkbox" name="fullTank" checked> Full tank</label>
     </div>
+    <div id="tirebox" hidden>
+      <label>Which tire<select name="tirePos"><option value="">Choose…</option><option value="front">Front</option><option value="rear">Rear</option><option value="both">Both</option></select></label>
+      <div class="row"><label>Brand<select name="tireBrand" id="tbrand"></select></label>
+      <label>Tire model<input name="tireModel" list="tmodels" autocomplete="off" placeholder="e.g. Road 6"><datalist id="tmodels"></datalist></label></div>
+      <input name="tireBrandOther" id="tbrandOther" placeholder="Brand name" hidden>
+      <p><small>Log the odometer: tire life is the km between two tire changes on the same wheel.</small></p>
+    </div>
     <div class="row"><label>Amount<input type="number" step="0.01" name="amount" required inputmode="decimal"></label>
     <label>Currency<select name="currency" id="cur"></select></label></div>
     <label>Shop / station<input name="shop" list="shops" autocomplete="off"><datalist id="shops"></datalist></label>
@@ -113,6 +124,12 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <button>Save reminder</button>
   </form>
 </section>
+<section id="explore" hidden>
+  <p><small>See how any model does for riders who share: fuel, tire life and common repairs.</small></p>
+  <form id="fx"><label>Type<select name="type"></select></label>
+    <label>Make & model<input name="modelSearch" placeholder="Search any bike or car, e.g. DL650 or Golf" autocomplete="off"></label><div class="mlist"></div></form>
+  <div id="xres"></div>
+</section>
 <section id="settings" hidden>
   <h3>Garage</h3><div id="glist"></div>
   <details><summary>Add a vehicle</summary>
@@ -129,8 +146,8 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <form id="frn"><select name="from" id="catfrom"></select><input name="to" placeholder="New name" required><button>Rename</button></form>
   </details>
   <div id="shareBox" hidden><h3>Sharing</h3>
-    <label class="chk"><input type="checkbox" id="shareStats"> Share my fuel averages anonymously</label>
-    <p><small>Only averages per vehicle model: L/100 km, km logged and number of fill-ups. Never your name, email, dates, places or prices.</small></p></div>
+    <label class="chk"><input type="checkbox" id="shareStats"> Share my stats anonymously</label>
+    <p><small>Per vehicle model only: fuel averages (L/100 km, km logged, number of fill-ups), tire life (brand, model, km lasted) and repairs (name and odometer). Never your name, email, dates, places, prices or notes.</small></p></div>
   <h3>Account</h3>
   <form id="fe"><label>Reminder email<input type="email" name="email"></label><button>Save</button></form>
   <button class="ghost" id="export">Export all data (CSV)</button>
@@ -143,6 +160,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 <nav>
   <button data-s="home"><span>🏠</span>Home</button><button data-s="add"><span>➕</span>Add</button>
   <button data-s="history"><span>📋</span>History</button><button data-s="service"><span>🔧</span>Service</button>
+  <button data-s="explore" id="navExplore" hidden><span>🔎</span>Explore</button>
   <button data-s="settings"><span>⚙️</span>Settings</button>
 </nav>
 </div>
