@@ -1,1 +1,147 @@
-https://claude.ai/artifact/CF6BTbRcMn34mchdJ73Amm#d92443b5-c1c8.mxxxmassvdy.39316~mxxxmassvdy.39317-mxxxmassvdy.41626
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SM Bike Expenses</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#e8590c">
+<style>
+[hidden]{display:none!important}
+.period{margin:0 0 10px}
+.mlist{background:#1a1a1a;border-radius:8px;margin-top:4px;max-height:300px;overflow:auto}
+.mopt{padding:10px 12px;border-bottom:1px solid #2a2a2a;cursor:pointer}.mopt small{color:#aaa}.mopt.custom{color:#e8590c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#121212;color:#eee;padding-bottom:84px}
+header{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#1e1e1e;position:sticky;top:0;z-index:2}
+header select{flex:1;margin:0}#sync{font-size:12px;color:#aaa;white-space:nowrap}main{padding:12px 16px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.card{background:#1e1e1e;border-radius:10px;padding:10px}
+.card small{display:block;color:#aaa}.card b{font-size:18px}
+#banner div{background:#5c2b0c;border-left:4px solid #e8590c;padding:8px 10px;border-radius:6px;margin-bottom:8px}
+#banner .green{background:#173d22;border-color:#2f9e44}#banner .orange{background:#5c3a0c;border-color:#f08c00}#banner .red{background:#5c1414;border-color:#e03131}
+#banner .rem{display:flex;align-items:center;gap:10px;cursor:pointer}#banner .rem>span:first-child{flex:1}
+#banner .tick{flex:none;width:32px;height:32px;border-radius:50%;border:2px solid #fff6;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px}
+#banner .rem:active .tick{background:#fff3}
+.bar{background:#333;border-radius:4px;height:8px;margin:2px 0 8px}.bar i{display:block;height:8px;background:#e8590c;border-radius:4px}
+label{display:block;margin:8px 0;font-size:13px;color:#bbb}
+input,select,textarea,button{width:100%;padding:10px;margin-top:4px;border-radius:8px;border:1px solid #333;background:#1e1e1e;color:#eee;font-size:16px}
+button{background:#e8590c;border:0;font-weight:600;margin-top:10px}button.ghost{background:#2a2a2a}button.danger{background:#a61e1e}
+button:disabled{opacity:.4}.row{display:flex;gap:8px}.row>*{flex:1}
+.chk{display:flex;align-items:center;gap:8px}.chk input{width:auto}
+.item{background:#1e1e1e;border-radius:8px;padding:8px 10px;margin-bottom:6px}.item small{color:#aaa}
+.item .x{float:right;width:auto;margin:0 0 0 8px;padding:2px 8px;background:#2a2a2a;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#1e1e1e}
+nav button{background:none;margin:0;border-radius:0;font-size:13px;color:#aaa;font-weight:400;padding:10px 0 12px;min-height:64px}
+nav button span{display:block;font-size:22px;line-height:1.2}nav button.on{color:#e8590c;font-weight:700}
+h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8px;padding:8px 10px}summary{color:#e8590c}
+#login{text-align:center;padding-top:25vh}#login img{width:96px}
+#modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
+#modal>div{background:#1e1e1e;border-radius:12px;padding:16px;max-width:380px;width:100%}
+/* Desktop layout (PC browsers, 900 px and wider) */
+@media (min-width:900px){
+  body{padding-bottom:0}
+  #app{padding-left:210px}
+  nav{top:0;bottom:0;right:auto;width:210px;flex-direction:column;padding-top:12px;border-right:1px solid #2a2a2a;z-index:3}
+  nav button{flex:none;min-height:0;display:flex;align-items:center;gap:12px;padding:14px 22px;text-align:left;font-size:15px}
+  nav button span{display:inline;font-size:20px;line-height:1}
+  header{padding:12px 32px}
+  header select{flex:none;width:340px}
+  main{max-width:1100px;margin:0 auto;padding:24px 32px}
+  .cards{grid-template-columns:repeat(4,1fr);gap:12px}
+  .card{padding:14px}.card b{font-size:22px}
+  .period,#history .row{max-width:520px}
+  #list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  #list .item{margin:0}
+  #f,#fr,#settings{max-width:640px}
+  #modal>div{max-width:460px}
+}
+</style>
+</head>
+<body>
+<section id="login" hidden>
+  <img src="icon.svg" alt=""><h2>SM Bike Expenses</h2>
+  <p>Track every expense on your vehicles.</p>
+  <button id="signin">Sign in with Google</button>
+</section>
+<div id="app" hidden>
+<header><select id="veh"></select><span id="sync"></span></header>
+<main>
+<section id="home">
+  <div id="banner"></div>
+  <select id="period" class="period"></select>
+  <div class="cards">
+    <div class="card"><small>Total spent</small><b id="total"></b></div>
+    <div class="card"><small>Fuel cost per km</small><b id="perkm"></b></div>
+    <div class="card"><small>Fuel L/100 km</small><b id="cons"></b></div>
+    <div class="card"><small>Odometer</small><b id="odo"></b></div>
+  </div>
+  <h3>By category</h3><div id="bycat"></div>
+</section>
+<section id="add" hidden>
+  <form id="f">
+    <label>Vehicle<select name="vehicleId" id="fveh" required></select></label>
+    <label>Date<input type="date" name="date" required></label>
+    <label>Odometer (km)<input type="number" name="odometer" inputmode="numeric"></label>
+    <label>Category<select name="category" id="cat"></select></label>
+    <label>Subcategory<select name="subcategory" id="sub"></select></label>
+    <div id="fuel">
+      <div class="row"><label>Liters<input type="number" step="0.01" name="liters" inputmode="decimal"></label>
+      <label>Price per liter<input type="number" step="0.001" name="pricePerLiter" inputmode="decimal"></label></div>
+      <label class="chk"><input type="checkbox" name="fullTank" checked> Full tank</label>
+    </div>
+    <div class="row"><label>Amount<input type="number" step="0.01" name="amount" required inputmode="decimal"></label>
+    <label>Currency<select name="currency" id="cur"></select></label></div>
+    <label>Shop / station<input name="shop" list="shops" autocomplete="off"><datalist id="shops"></datalist></label>
+    <label>Completes a service reminder<select name="serviceDone" id="svc"></select></label>
+    <label>Note<textarea name="note" rows="2"></textarea></label>
+    <button>Save expense</button>
+  </form>
+</section>
+<section id="history" hidden><select id="hperiod" class="period"></select>
+  <div class="row"><select id="hcat" class="period"></select><select id="hsub" class="period"></select></div>
+  <p id="htotal" style="color:#aaa;margin:0 0 8px"></p><div id="list"></div></section>
+<section id="service" hidden>
+  <div id="rlist"></div>
+  <h3>Add a reminder</h3>
+  <form id="fr">
+    <select name="vehicleId" id="rveh" required></select>
+    <input name="name" placeholder="Name, e.g. Oil change" required>
+    <div class="row"><input type="number" name="everyKm" placeholder="Every km"><input type="number" name="everyMonths" placeholder="Every months"></div>
+    <label>Last done<div class="row"><input type="date" name="lastDate"><input type="number" name="lastKm" placeholder="at km"></div></label>
+    <button>Save reminder</button>
+  </form>
+</section>
+<section id="settings" hidden>
+  <h3>Garage</h3><div id="glist"></div>
+  <details><summary>Add a vehicle</summary>
+    <form id="fv"><label>Type<select name="type" id="vtype"></select></label>
+    <label>Make & model<input name="modelSearch" placeholder="Type to search, e.g. DL650 or Golf" autocomplete="off"></label><div class="mlist"></div>
+    <label>Year<input type="number" name="year" inputmode="numeric" placeholder="optional"></label>
+    <label>Name<input name="name" placeholder="e.g. My Yamaha" required></label>
+    <button>Add vehicle</button></form>
+  </details>
+  <h3>Categories</h3>
+  <details><summary>Add or rename</summary>
+    <form id="fc"><input name="category" placeholder="Category" list="cats" required><datalist id="cats"></datalist>
+      <input name="subcategory" placeholder="Subcategory (optional)"><button>Add</button></form>
+    <form id="frn"><select name="from" id="catfrom"></select><input name="to" placeholder="New name" required><button>Rename</button></form>
+  </details>
+  <h3>Account</h3>
+  <form id="fe"><label>Reminder email<input type="email" name="email"></label><button>Save</button></form>
+  <button class="ghost" id="export">Export all data (CSV)</button>
+  <button class="ghost" id="import">Import from version 1 (CSV)</button><input type="file" id="importFile" accept=".csv" hidden>
+  <button class="ghost" id="resync">Re-sync all data</button>
+  <button class="ghost" id="signout">Sign out</button>
+  <p><small id="who"></small></p>
+</section>
+</main>
+<nav>
+  <button data-s="home"><span>🏠</span>Home</button><button data-s="add"><span>➕</span>Add</button>
+  <button data-s="history"><span>📋</span>History</button><button data-s="service"><span>🔧</span>Service</button>
+  <button data-s="settings"><span>⚙️</span>Settings</button>
+</nav>
+</div>
+<div id="modal" hidden><div id="mbox"></div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
