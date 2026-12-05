@@ -10,6 +10,8 @@
 <style>
 [hidden]{display:none!important}
 .period{margin:0 0 10px}
+.mlist{background:#1a1a1a;border-radius:8px;margin-top:4px;max-height:300px;overflow:auto}
+.mopt{padding:10px 12px;border-bottom:1px solid #2a2a2a;cursor:pointer}.mopt small{color:#aaa}.mopt.custom{color:#e8590c}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#121212;color:#eee;padding-bottom:84px}
 header{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#1e1e1e;position:sticky;top:0;z-index:2}
 header select{flex:1;margin:0}#sync{font-size:12px;color:#aaa;white-space:nowrap}main{padding:12px 16px}
@@ -112,7 +114,9 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 <section id="settings" hidden>
   <h3>Garage</h3><div id="glist"></div>
   <details><summary>Add a vehicle</summary>
-    <form id="fv"><input name="name" placeholder="Name, e.g. My Yamaha" required>
+    <form id="fv"><label>Make & model<input name="modelSearch" placeholder="Type to search, e.g. DL650" autocomplete="off"></label><div class="mlist"></div>
+    <label>Year<input type="number" name="year" inputmode="numeric" placeholder="optional"></label>
+    <input name="name" placeholder="Name, e.g. My Yamaha" required>
     <select name="type" id="vtype"></select><button>Add vehicle</button></form>
   </details>
   <h3>Categories</h3>
