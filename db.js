@@ -1,7 +1,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc,
-  onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp, getDoc, getDocs, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+  onSnapshot, writeBatch, query, where, serverTimestamp, Timestamp, getDoc, getDocs, increment,
+  deleteDoc, getAggregateFromServer, count, average, sum } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCOLM3lUZmv2WN5aC_yjAFvP9-GKtz6H0A',
@@ -140,6 +141,30 @@ export async function suggestName(list, text) {
     await b.commit();
     return true;
   } catch (e) { console.warn('Could not share the new name', e); return false; }
+}
+
+// ---------- Shared stats: anonymous averages per vehicle model ----------
+// Each rider has at most one record per model: { consumption (L/100 km, optional), km, fillups }. No names, dates, places or prices.
+const ok = () => true, fail = e => { console.warn(e); return false; };
+export const saveContribution = (key, data) =>
+  setDoc(doc(db, 'modelStats', key, 'riders', uid()), { ...data, updatedAt: serverTimestamp() }).then(ok, fail);
+export const removeContribution = key => deleteDoc(doc(db, 'modelStats', key, 'riders', uid())).then(ok, fail);
+
+// Pooled numbers for one model, cached on the phone for 6 hours (each lookup costs about 2 reads)
+const STATS_CACHE = 'modelStats:v1:';
+export async function getModelStats(key, force = false) {
+  if (!force) {
+    try { const c = JSON.parse(localStorage.getItem(STATS_CACHE + key)); if (c && Date.now() - c.at < 6 * 3600e3) return c.s; } catch (e) {}
+  }
+  try {
+    const all = collection(db, 'modelStats', key, 'riders');
+    const [a, b] = await Promise.all([
+      getAggregateFromServer(all, { riders: count(), fillups: sum('fillups'), km: sum('km') }),
+      getAggregateFromServer(query(all, where('consumption', '>', 0)), { n: count(), avg: average('consumption') })]);
+    const s = { riders: a.data().riders, fillups: a.data().fillups || 0, km: a.data().km || 0, consRiders: b.data().n, consumption: b.data().avg };
+    try { localStorage.setItem(STATS_CACHE + key, JSON.stringify({ at: Date.now(), s })); } catch (e) {}
+    return s;
+  } catch (e) { console.warn(e); return null; }
 }
 
 // Exchange rate to MKD for a date; null when offline (filled in later)

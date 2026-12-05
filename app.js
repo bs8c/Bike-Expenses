@@ -44,7 +44,7 @@ DB.onUser(user => {
   $('#who').textContent = 'Signed in as ' + user.email;
   loaded = {};
   DB.loadSharedNames().then(l => { S.shared = l; });
-  const stopConfig = DB.watchConfig(c => { S.config = c; refresh(); });
+  const stopConfig = DB.watchConfig(c => { S.config = c; S.configLoaded = true; refresh(); scheduleContrib(); });
   const stopData = DB.watch((name, data, fromCache, hasPending) => {
     S[name] = data; loaded[name] = !fromCache || loaded[name];
     cached = fromCache; pending = hasPending;
@@ -52,6 +52,7 @@ DB.onUser(user => {
     if (name === 'settings' && !data.reminderEmail && user.email) DB.saveSettings({ reminderEmail: user.email });
     if (name === 'expenses') fillRates();
     if (name === 'vehicles' && !fromCache) shareCustomModels();
+    if (!fromCache && ['vehicles', 'expenses', 'settings'].includes(name)) scheduleContrib();
     refresh();
   });
   stop = () => { stopConfig(); stopData(); };
@@ -166,6 +167,94 @@ function modelPicker(form, current) {
   form.type.onchange = () => { if (input.value.trim().length >= 2) run(); };
 }
 const vModelText = v => v.model ? modelText({ brand: v.model.brand, label: v.model.model }) : '';
+
+// ---------- Shared stats: anonymous averages per model ----------
+// Each vehicle's model gets a stable key: the Wikidata id, or the shared/custom name key
+function modelKey(v) {
+  const m = v && v.model; if (!m) return null;
+  if (m.id && /^Q\d+$/.test(m.id)) return m.id;
+  if (m.id && String(m.id).startsWith('shared:')) return String(m.id).slice(7);
+  const file = listFor(v.type), k = norm(m.model).slice(0, 80);
+  return file && k ? (file === 'cars.json' ? 'car-' : 'moto-') + k : null;
+}
+// All-time numbers for one vehicle: km logged, fill-ups and average L/100 km (full tank to full tank)
+function vehicleStats(vid) {
+  const ex = S.expenses.filter(e => e.vehicleId === vid);
+  const kms = ex.map(e => +e.odometer).filter(Boolean);
+  const fuel = ex.filter(e => e.category === 'Fuel');
+  let start = null, lit = 0, L = 0, K = 0;
+  fuel.filter(e => +e.odometer).sort((a, b) => a.odometer - b.odometer).forEach(f => {
+    if (start === null) { if (f.fullTank) start = +f.odometer; return; }
+    lit += +f.liters || 0;
+    if (f.fullTank) { L += lit; K += f.odometer - start; start = +f.odometer; lit = 0; }
+  });
+  const c = K >= 100 ? Math.round(L / K * 10000) / 100 : null;
+  const out = { km: kms.length ? Math.max(...kms) - Math.min(...kms) : 0, fillups: fuel.length };
+  if (c && c > 0 && c < 50) out.consumption = c;
+  return out;
+}
+const sharing = () => S.settings.shareStats !== false;
+let contribTimer = null;
+function scheduleContrib() { clearTimeout(contribTimer); contribTimer = setTimeout(syncContributions, 3000); }
+// Keeps this rider's anonymous records up to date; writes only when the numbers changed
+async function syncContributions() {
+  const u = DB.auth.currentUser;
+  if (!u || !navigator.onLine || !S.configLoaded || !feature('sharedStats') || !loaded.vehicles || !loaded.expenses || !loaded.settings) return;
+  if (!S.settings.shareNoticeSeen) return showShareNotice();
+  const lsk = 'contrib:' + u.uid;
+  let prev = {}; try { prev = JSON.parse(localStorage.getItem(lsk)) || {}; } catch (e) {}
+  const want = {};
+  if (sharing()) S.vehicles.forEach(v => {
+    const k = modelKey(v); if (!k) return;
+    const st = vehicleStats(v.id); if (!st.fillups) return;
+    if (!want[k] || st.km > want[k].km) want[k] = st;   // two vehicles of the same model: keep the one with more km
+  });
+  for (const k of Object.keys(prev)) if (!want[k] && await DB.removeContribution(k)) delete prev[k];
+  for (const [k, st] of Object.entries(want)) {
+    const j = JSON.stringify(st);
+    if (prev[k] !== j && await DB.saveContribution(k, st)) { prev[k] = j; delete statsMemo[k]; }
+  }
+  try { localStorage.setItem(lsk, JSON.stringify(prev)); } catch (e) {}
+}
+let noticeOpen = false;
+function showShareNotice() {
+  if (noticeOpen || !$('#modal').hidden) return;
+  noticeOpen = true;
+  modal(`<h3 style="margin-top:0">🌍 Shared fuel stats</h3>
+    <p>To show averages like <i>"riders with your bike average 4.9 L/100 km"</i>, the app shares your <b>fuel averages</b> per vehicle model:
+    L/100 km, km logged and number of fill-ups.</p>
+    <p><small>Never your name, email, dates, places or prices. You can turn this off any time in Settings → Sharing.</small></p>
+    <div class="row"><button class="ghost" id="mno">Turn off sharing</button><button id="myes">OK, share</button></div>`);
+  const done = on => { closeModal(); noticeOpen = false; DB.saveSettings({ shareNoticeSeen: true, shareStats: on }); };
+  $('#mno').onclick = () => done(false);
+  $('#myes').onclick = () => done(true);
+}
+// Pooled numbers for the selected vehicle's model, shown under the Home cards
+const statsMemo = {};
+async function renderShared() {
+  const box = $('#shared'), v = current !== 'all' && S.vehicles.find(x => x.id === current), key = modelKey(v);
+  if (!feature('sharedStats') || !key) { box.hidden = true; return; }
+  box.hidden = false;
+  const label = esc(vModelText(v) || v.name), min = +S.config.statsMin || 1;
+  if (!statsMemo[key]) statsMemo[key] = navigator.onLine ? DB.getModelStats(key) : Promise.resolve(null);
+  const st = await statsMemo[key];
+  if (current !== v.id) return;
+  const mine = vehicleStats(v.id).consumption;
+  if (!st) { box.innerHTML = `<small>🌍 Riders with ${label}</small><span>Shared stats need internet.</span>`; delete statsMemo[key]; return; }
+  if (st.riders < min) { box.innerHTML = `<small>🌍 Riders with ${label}</small><span>${st.riders ? `Not enough riders yet (${st.riders} of ${min}).` : 'No one has shared stats for this model yet.'}</span>`; return; }
+  const avg = st.consRiders >= min && st.consumption ? st.consumption.toFixed(2) + ' L/100 km' : '–';
+  box.innerHTML = `<small>🌍 Riders with ${label}</small><b>${avg}</b>
+    <small>average from ${st.consRiders} ${st.consRiders === 1 ? 'rider' : 'riders'} · ${st.riders} ${st.riders === 1 ? 'rider' : 'riders'} sharing · ${st.fillups.toLocaleString()} fill-ups in total${mine ? ` · you: ${mine.toFixed(2)}` : ''}</small>`;
+}
+$('#shareStats').onchange = async e => {
+  const on = e.target.checked;
+  const msg = on ? 'Share your fuel averages anonymously again?'
+    : 'Stop sharing? Your anonymous averages are removed from the shared stats. You still see other riders\' averages.';
+  if (!await confirmBox(msg, on ? 'Share' : 'Stop sharing', !on)) { e.target.checked = !on; return; }
+  DB.saveSettings({ shareStats: on, shareNoticeSeen: true });
+  if (!on) { const keys = new Set(S.vehicles.map(modelKey).filter(Boolean)); keys.forEach(k => DB.removeContribution(k)); }
+  S.settings.shareStats = on; scheduleContrib();
+};
 
 // ---------- Period filter ----------
 let period = localStorage.getItem('period') || 'all';
@@ -306,6 +395,8 @@ function refresh() {
       ...S.expenses.filter(x => x.vehicleId === v.id).map(x => ['expenses', x.id, { deleted: true }]),
       ...S.reminders.filter(r => r.vehicleId === v.id).map(r => ['reminders', r.id, { deleted: true }])]);
   });
+  $('#shareBox').hidden = !feature('sharedStats'); $('#shareStats').checked = sharing();
+  renderShared();
   initForm();
 }
 const typeOpts = sel => Object.entries(DB.VEHICLE_TYPES).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');

@@ -53,7 +53,8 @@ td.num{text-align:right}td.act{white-space:nowrap;text-align:right}td.act button
     <h2>Feature switches</h2>
     <p class="hint">Turns features on or off for everyone, the next time they open the app. Data is never deleted.</p>
     <div class="switch"><span>Tire tracking<small>Tire life and wear (coming soon)</small></span><input type="checkbox" data-feature="tires"></div>
-    <div class="switch"><span>Shared stats<small>Anonymous averages from all riders (coming soon)</small></span><input type="checkbox" data-feature="sharedStats"></div>
+    <div class="switch"><span>Shared stats<small>Anonymous fuel averages per model from all riders</small></span><input type="checkbox" data-feature="sharedStats"></div>
+    <div class="row" style="padding-top:8px"><label>Show shared stats from <input type="number" id="statsMin" min="1" max="100" style="width:70px"> riders sharing</label></div>
   </section>
 
   <section>
@@ -140,6 +141,7 @@ async function loadConfig() {
   document.querySelectorAll('[data-feature]').forEach(el => el.checked = !!config.features[el.dataset.feature]);
   $('#mode').value = config.approvalMode || 'auto';
   $('#threshold').value = config.threshold || 5;
+  $('#statsMin').value = config.statsMin || 1;
   $('#thrWrap').hidden = $('#mode').value !== 'auto';
 }
 document.querySelectorAll('[data-feature]').forEach(el => el.onchange = async () => {
@@ -159,6 +161,13 @@ $('#threshold').onchange = async e => {
   if (n === old) return;
   if (!await confirmBox(`Names go live at <b>${n}</b> different riders (was ${old})?`, 'Save')) { e.target.value = old; return; }
   await setDoc(cfgRef, { threshold: n }, { merge: true }); config.threshold = n; renderNames(); log('threshold', `${old} → ${n}`);
+};
+
+$('#statsMin').onchange = async e => {
+  const n = Math.max(1, Math.min(100, +e.target.value || 1)), old = config.statsMin || 1;
+  if (n === old) return;
+  if (!await confirmBox(`Show a model's shared stats once <b>${n}</b> ${n === 1 ? 'rider shares' : 'riders share'} (was ${old})?`, 'Save')) { e.target.value = old; return; }
+  await setDoc(cfgRef, { statsMin: n }, { merge: true }); config.statsMin = n; log('stats minimum', `${old} → ${n}`);
 };
 
 // ---------- New names ----------

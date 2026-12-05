@@ -37,6 +37,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 #login{text-align:center;padding-top:25vh}#login img{width:96px}
 #modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
 #modal>div{background:#1e1e1e;border-radius:12px;padding:16px;max-width:380px;width:100%}
+#shared{margin-top:8px;border-left:4px solid #4dabf7}#shared small{display:block;color:#aaa}#shared b{display:block;font-size:20px;margin:2px 0}
 /* Desktop layout (PC browsers, 900 px and wider) */
 @media (min-width:900px){
   body{padding-bottom:0}
@@ -75,6 +76,7 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
     <div class="card"><small>Fuel L/100 km</small><b id="cons"></b></div>
     <div class="card"><small>Odometer</small><b id="odo"></b></div>
   </div>
+  <div class="card" id="shared" hidden></div>
   <h3>By category</h3><div id="bycat"></div>
 </section>
 <section id="add" hidden>
@@ -126,6 +128,9 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
       <input name="subcategory" placeholder="Subcategory (optional)"><button>Add</button></form>
     <form id="frn"><select name="from" id="catfrom"></select><input name="to" placeholder="New name" required><button>Rename</button></form>
   </details>
+  <div id="shareBox" hidden><h3>Sharing</h3>
+    <label class="chk"><input type="checkbox" id="shareStats"> Share my fuel averages anonymously</label>
+    <p><small>Only averages per vehicle model: L/100 km, km logged and number of fill-ups. Never your name, email, dates, places or prices.</small></p></div>
   <h3>Account</h3>
   <form id="fe"><label>Reminder email<input type="email" name="email"></label><button>Save</button></form>
   <button class="ghost" id="export">Export all data (CSV)</button>
