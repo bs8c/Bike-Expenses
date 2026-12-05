@@ -35,6 +35,24 @@ h3{margin:18px 0 6px}details{margin-top:10px;background:#1a1a1a;border-radius:8p
 #login{text-align:center;padding-top:25vh}#login img{width:96px}
 #modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
 #modal>div{background:#1e1e1e;border-radius:12px;padding:16px;max-width:380px;width:100%}
+/* Desktop layout (PC browsers, 900 px and wider) */
+@media (min-width:900px){
+  body{padding-bottom:0}
+  #app{padding-left:210px}
+  nav{top:0;bottom:0;right:auto;width:210px;flex-direction:column;padding-top:12px;border-right:1px solid #2a2a2a;z-index:3}
+  nav button{flex:none;min-height:0;display:flex;align-items:center;gap:12px;padding:14px 22px;text-align:left;font-size:15px}
+  nav button span{display:inline;font-size:20px;line-height:1}
+  header{padding:12px 32px}
+  header select{flex:none;width:340px}
+  main{max-width:1100px;margin:0 auto;padding:24px 32px}
+  .cards{grid-template-columns:repeat(4,1fr);gap:12px}
+  .card{padding:14px}.card b{font-size:22px}
+  .period,#history .row{max-width:520px}
+  #list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  #list .item{margin:0}
+  #f,#fr,#settings{max-width:640px}
+  #modal>div{max-width:460px}
+}
 </style>
 </head>
 <body>
