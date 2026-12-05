@@ -812,6 +812,34 @@ $('#importFile').onchange = async e => {
   e.target.value = ''; alert('Imported ' + rows.length + ' expenses.');
 };
 
+// ---------- Install app button ----------
+// Chrome/Edge: opens the browser's install window. Safari: Add to Dock / Home Screen hint. Firefox: suggests Chrome or Edge.
+(function () {
+  const btn = $('#installBtn');
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone) return;   // already running as an installed app
+  const ua = navigator.userAgent;
+  const isFirefox = /firefox/i.test(ua);
+  const isIOS = /iphone|ipad|ipod/i.test(ua);
+  const isSafari = /safari/i.test(ua) && !/chrome|chromium|edg|crios|fxios|android/i.test(ua);
+  let deferred = window.__installPrompt || null;   // captured early in index.html
+  const showIf = () => { btn.hidden = !(deferred || isSafari || isFirefox); };
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; showIf(); });
+  window.addEventListener('appinstalled', () => { btn.hidden = true; deferred = null; });
+  showIf();
+  btn.onclick = async () => {
+    if (deferred) {
+      deferred.prompt();
+      const r = await deferred.userChoice;
+      if (r.outcome === 'accepted') btn.hidden = true;
+      deferred = null; window.__installPrompt = null;
+    } else if (isIOS) alert('Tap the Share button, then "Add to Home Screen".');
+    else if (isSafari) alert('In the Safari menu bar choose File → Add to Dock.');
+    else if (isFirefox) alert('Firefox can\'t install apps. Open this page in Chrome or Edge and press Install app.');
+    else alert('Use your browser menu and choose "Install app".');
+  };
+})();
+
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 modelPicker($('#fv')); loadModels(); initTireFields(); initExplore();

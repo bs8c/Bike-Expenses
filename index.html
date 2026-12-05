@@ -7,6 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#e8590c">
+<script>window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installPrompt = e; });</script>
 <style>
 [hidden]{display:none!important}
 .period{margin:0 0 10px}
@@ -45,6 +46,7 @@ nav button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 a{color:#4dabf7}p.hint{color:#aaa;font-size:13px;margin:-2px 0 8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
 .chip{width:auto;margin:0;padding:5px 11px;font-size:13px;background:#2a2a2a;font-weight:400;border-radius:14px}.chip.on{background:#e8590c;font-weight:700}
+.install-btn{flex:none;width:auto;margin:0;background:#2e7d32;color:#fff;border-radius:8px;padding:7px 12px;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}
 /* Desktop layout (PC browsers, 900 px and wider) */
 @media (min-width:900px){
   body{padding-bottom:0}
@@ -73,7 +75,7 @@ a{color:#4dabf7}p.hint{color:#aaa;font-size:13px;margin:-2px 0 8px}
   <p><small><a href="privacy.html" target="_blank">Privacy policy</a></small></p>
 </section>
 <div id="app" hidden>
-<header><select id="veh"></select><span id="sync"></span></header>
+<header><select id="veh"></select><span id="sync"></span><button id="installBtn" class="install-btn" hidden>⬇ Install app</button></header>
 <main>
 <section id="home">
   <div id="banner"></div>
