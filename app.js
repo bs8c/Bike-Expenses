@@ -84,6 +84,56 @@ const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? ic
 const inView = x => current === 'all' || x.vehicleId === current;
 const kmOf = vid => Math.max(0, ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
+// ---------- Vehicle model list (models.json from Wikidata) ----------
+let MODELS = null;
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function loadModels() {
+  if (MODELS) return MODELS;
+  try {
+    const raw = await (await fetch('models.json')).json();
+    MODELS = raw.map(r => {
+      const id = String(r.model || '').split('/').pop();
+      const label = r.modelLabel || id, brand = /^Q\d+$/.test(r.brandLabel || '') ? '' : (r.brandLabel || '');
+      const aliases = r.aliases ? String(r.aliases).split('|') : [];
+      return { id, label, brand, year: r.year ? +r.year : null,
+        hay: norm(brand + ' ' + label + ' ' + aliases.join(' ')), keys: [label, ...aliases].map(norm) };
+    }).filter(m => m.id && !/^Q\d+$/.test(m.label));
+  } catch (e) { MODELS = null; return []; }
+  return MODELS;
+}
+function searchModels(q) {
+  const tokens = q.split(/\s+/).map(norm).filter(Boolean), qn = norm(q);
+  if (!tokens.length || !MODELS) return [];
+  return MODELS.filter(m => tokens.every(t => m.hay.includes(t)))
+    .map(m => ({ m, score: m.keys.some(k => k.startsWith(qn)) ? 0 : norm(m.brand).startsWith(tokens[0]) ? 1 : 2 }))
+    .sort((a, b) => a.score - b.score || a.m.label.localeCompare(b.m.label))
+    .slice(0, 8).map(x => x.m);
+}
+const modelText = m => m ? (m.brand && !norm(m.label).startsWith(norm(m.brand)) ? m.brand + ' ' + m.label : m.label) : '';
+// Type-to-search model picker for a form with an input named modelSearch and a .mlist div
+function modelPicker(form, current) {
+  const input = form.modelSearch, list = form.querySelector('.mlist');
+  let picked = current || null;
+  input.value = picked ? picked.text : ''; list.innerHTML = '';
+  form.getModel = () => picked || (input.value.trim() ? { id: null, brand: '', model: input.value.trim(), text: input.value.trim(), custom: true } : null);
+  input.oninput = async () => {
+    await loadModels();
+    picked = null;
+    const q = input.value.trim();
+    if (q.length < 2) { list.innerHTML = ''; return; }
+    const res = searchModels(q);
+    list.innerHTML = res.map((m, i) => `<div class="mopt" data-i="${i}">${esc(modelText(m))}${m.year ? ' <small>(' + m.year + ')</small>' : ''}</div>`).join('')
+      + `<div class="mopt custom">Not listed? Use "${esc(q)}"</div>`;
+    list.querySelectorAll('.mopt').forEach(el => el.onclick = () => {
+      const m = el.classList.contains('custom') ? null : res[+el.dataset.i];
+      picked = m ? { id: m.id, brand: m.brand, model: m.label, text: modelText(m) } : { id: null, brand: '', model: q, text: q, custom: true };
+      input.value = picked.text; list.innerHTML = '';
+      if (form.name && !form.name.value.trim()) form.name.value = picked.text;
+    });
+  };
+}
+const vModelText = v => v.model ? modelText({ brand: v.model.brand, label: v.model.model }) : '';
+
 // ---------- Period filter ----------
 let period = localStorage.getItem('period') || 'all';
 function periodRange(p) {
@@ -198,13 +248,24 @@ function refresh() {
     if (await confirmBox('Delete this reminder?', 'Delete', true)) DB.remove('reminders', b.dataset.rdel);
   });
 
-  $('#glist').innerHTML = S.vehicles.map(v => `<details class="item"><summary>${esc(icon(v.type) + ' ' + v.name)}</summary>
-    <form data-veh="${v.id}"><input name="name" value="${esc(v.name)}" required><select name="type">${typeOpts(v.type)}</select><button>Save changes</button></form>
+  $('#glist').innerHTML = S.vehicles.map(v => `<details class="item"><summary>${esc(icon(v.type) + ' ' + v.name)}${v.model ? ' <small>· ' + esc(vModelText(v)) + (v.year ? ' ' + v.year : '') + '</small>' : ''}</summary>
+    <form data-veh="${v.id}"><input name="name" value="${esc(v.name)}" required><select name="type">${typeOpts(v.type)}</select>
+    <label>Make & model<input name="modelSearch" placeholder="Type to search" autocomplete="off"></label><div class="mlist"></div>
+    <label>Year<input type="number" name="year" inputmode="numeric" value="${v.year || ''}" placeholder="optional"></label><button>Save changes</button></form>
     <button class="danger" data-vdel="${v.id}">Delete vehicle</button></details>`).join('') || '<small>No vehicles yet.</small>';
-  document.querySelectorAll('[data-veh]').forEach(f => f.onsubmit = async e => {
-    e.preventDefault(); const v = S.vehicles.find(x => x.id === f.dataset.veh), name = f.name.value.trim(), type = f.type.value;
-    if (name === v.name && type === v.type) return;
-    if (await confirmBox(`Change "${esc(v.name)}" to "${esc(icon(type) + ' ' + name)}"?`)) DB.edit('vehicles', v.id, { name, type });
+  document.querySelectorAll('[data-veh]').forEach(f => {
+    const v = S.vehicles.find(x => x.id === f.dataset.veh);
+    modelPicker(f, v.model ? { ...v.model, text: vModelText(v) } : null);
+    f.onsubmit = async e => {
+      e.preventDefault(); const name = f.name.value.trim(), type = f.type.value, year = +f.year.value || null;
+      const m = f.getModel(), model = m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null;
+      const oldTxt = vModelText(v), newTxt = m ? m.text : '';
+      const changes = [name !== v.name || type !== v.type ? `name "${esc(v.name)}" → "${esc(icon(type) + ' ' + name)}"` : '',
+        newTxt !== oldTxt ? `model "${esc(oldTxt || 'none')}" → "${esc(newTxt || 'none')}"` : '',
+        year !== (v.year || null) ? `year ${v.year || 'none'} → ${year || 'none'}` : ''].filter(Boolean);
+      if (!changes.length) return;
+      if (await confirmBox('Change ' + changes.join('<br>') + '?')) DB.edit('vehicles', v.id, { name, type, model, year });
+    };
   });
   document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
     const v = S.vehicles.find(x => x.id === b.dataset.vdel);
@@ -364,9 +425,11 @@ $('#fr').onsubmit = e => {
 };
 $('#fv').onsubmit = async e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
-  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type });
+  const m = e.target.getModel();
+  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null,
+    model: m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null });
   if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
-  e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle');
+  e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); modelPicker(e.target);
 };
 $('#fc').onsubmit = e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
@@ -426,4 +489,5 @@ $('#importFile').onchange = async e => {
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+modelPicker($('#fv')); loadModels();
 show('home');
