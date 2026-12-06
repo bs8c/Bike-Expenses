@@ -22,6 +22,18 @@ button{color:#fff}button.ghost,.chip,nav button{color:var(--text)}nav button{col
 .sitem::after{content:'›';color:var(--muted);font-size:22px}
 .editbar{display:flex;align-items:center;gap:10px;background:var(--b-def);border-left:4px solid #e8590c;border-radius:6px;padding:8px 10px;margin-bottom:6px}
 .editbar span{flex:1}.editbar small{color:var(--muted)}.editbar button{width:auto;margin:0;padding:8px 14px}
+/* History: one line per entry, a colored category icon in front; a table on desktop */
+#htotal{color:var(--muted);margin:0 0 8px;font-size:14px}
+.cic{flex:none;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;
+  background:hsl(var(--h) var(--s,70%) 50% / .2);color:hsl(var(--h) var(--s,70%) 45%)}
+.hrow{display:grid;grid-template-columns:36px minmax(0,1fr) auto;column-gap:10px;align-items:center;background:var(--card);border-radius:10px;
+  padding:9px 12px;margin-bottom:6px;cursor:pointer}
+.hrow:active{background:var(--card2)}
+.hrow .cic{grid-row:1/3}.hrow .hc{grid-column:2;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .hm{grid-column:2;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .hm span+span::before{content:' · '}
+.hrow .ha{grid-column:3;grid-row:1/3;font-weight:700;text-align:right;white-space:nowrap}
+.hrow .hn,.hrow .cv,.hhead{display:none}
 .back{width:auto;background:none;color:#e8590c;padding:4px 0;margin:0;font-weight:600}h4{margin:18px 0 4px}
 [hidden]{display:none!important}
 .period{margin:0 0 10px}
@@ -74,8 +86,18 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
   .cards{grid-template-columns:repeat(4,1fr);gap:12px}
   .card{padding:14px}.card b{font-size:22px}
   .period,#history .row{max-width:520px}
-  #list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-  #list .item{margin:0}
+  #list{background:var(--card);border-radius:10px;overflow:hidden}
+  .hhead,.hrow{display:grid;grid-template-columns:36px minmax(150px,1.1fr) minmax(0,2fr) 110px 110px 140px;column-gap:14px;align-items:center;
+    margin:0;border-radius:0;padding:9px 16px;border-bottom:1px solid var(--line2)}
+  .hhead{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:10px 16px}
+  .hrow:hover{background:var(--card2)}
+  .hrow .cic{grid-row:auto;width:30px;height:30px;font-size:15px}
+  .hrow .hc,.hrow .hn,.hrow .ha{grid-column:auto;grid-row:auto}
+  .hrow .hn{display:block;color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hrow .hm{display:contents}.hrow .hm span+span::before{content:none}.hrow .hm .hv{display:none}
+  .hrow .hm span{color:var(--muted);font-size:14px}
+  .hrow .cv{display:block;font-size:12px;color:var(--muted);font-weight:400}
+  .hhead span:last-child{text-align:right}
   #f,#fr,#settings,#explore{max-width:640px}
   #modal>div{max-width:460px}
 }
@@ -132,9 +154,11 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
     <button id="fsave">Save expense</button>
   </form>
 </section>
-<section id="history" hidden><select id="hperiod" class="period"></select>
+<section id="history" hidden>
+  <input type="search" id="hsearch" class="period" placeholder="🔍 Search notes, shops, amounts, categories…" autocomplete="off">
+  <select id="hperiod" class="period"></select>
   <div class="row"><select id="hcat" class="period"></select><select id="hsub" class="period"></select></div>
-  <p id="htotal" style="color:#aaa;margin:0 0 8px"></p><div id="list"></div></section>
+  <p id="htotal"></p><div id="list"></div></section>
 <section id="service" hidden>
   <p class="hint">A reminder counts down by distance, by time, or both, and whichever comes first wins. Fill in when it was last done so the countdown can start.
     Each reminder shows on Home as a banner that turns orange when it's getting close and red when it's due. When the service is done, tap the banner's ✓

@@ -39,8 +39,17 @@ function applyTheme(t) {
 }
 
 // ---------- Modals ----------
-function modal(html) { $('#mbox').innerHTML = html; $('#modal').hidden = false; }
+let modalLocked = false;
+function modal(html, locked = false) { $('#mbox').innerHTML = html; $('#modal').hidden = false; modalLocked = locked; }
 const closeModal = () => $('#modal').hidden = true;
+// Tapping outside a pop-up (or Esc) closes it, the same as its Cancel / Close button
+function dismissModal() {
+  if ($('#modal').hidden || modalLocked) return;
+  const cancel = $('#mbox #mno') || $('#mbox #mclose');
+  if (cancel) cancel.click(); else closeModal();
+}
+$('#modal').onclick = e => { if (e.target === $('#modal')) dismissModal(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') dismissModal(); });
 function confirmBox(msg, ok = 'Save', danger = false) {
   return new Promise(res => {
     modal(`<p>${msg}</p><div class="row"><button class="ghost" id="mno">Cancel</button><button id="myes" class="${danger ? 'danger' : ''}">${ok}</button></div>`);
@@ -78,7 +87,7 @@ $('#delacct').onclick = async () => {
   const u = DB.auth.currentUser;
   let prev = {}; try { prev = JSON.parse(localStorage.getItem('contrib:' + u.uid)) || {}; } catch (e) {}
   const keys = new Set([...S.vehicles.map(modelKey).filter(Boolean), ...Object.keys(prev).map(k => k.replace(/^d:/, ''))]);
-  modal('<p>Deleting your data… please keep the app open.</p>');
+  modal('<p>Deleting your data… please keep the app open.</p>', true);
   try {
     if (stop) { stop(); stop = null; }
     await DB.deleteAllMyData([...keys]);
@@ -365,7 +374,7 @@ function showShareNotice() {
     the app shares per vehicle model: your <b>fuel averages</b> (L/100 km, km logged, number of fill-ups),
     <b>tire life</b> (brand, model and km lasted) and <b>repairs</b> (repair name and odometer).</p>
     <p><small>Never your name, email, dates, places, prices or notes. You can turn this off any time in Settings → Sharing. <a href="privacy.html" target="_blank">Privacy policy</a></small></p>
-    <div class="row"><button class="ghost" id="mno">Turn off sharing</button><button id="myes">OK, share</button></div>`);
+    <div class="row"><button class="ghost" id="mno">Turn off sharing</button><button id="myes">OK, share</button></div>`, true);
   const done = on => { closeModal(); noticeOpen = false; DB.saveSettings({ shareNoticeSeen: true, shareNoticeV: NOTICE_V, shareStats: on }); };
   $('#mno').onclick = () => done(false);
   $('#myes').onclick = () => done(true);
@@ -493,7 +502,8 @@ function periodRange(p) {
   return [d.toISOString().slice(0, 10), null];
 }
 ['#period', '#hperiod'].forEach(s => $(s).onchange = e => { period = e.target.value; localStorage.setItem('period', period); refresh(); });
-let hcat = '', hsub = '';
+let hcat = '', hsub = '', hsearch = '';
+$('#hsearch').oninput = e => { hsearch = e.target.value; refresh(); };
 $('#hcat').onchange = e => { hcat = e.target.value; hsub = ''; refresh(); };
 $('#hsub').onchange = e => { hsub = e.target.value; refresh(); };
 
@@ -582,21 +592,21 @@ function refresh() {
   if (hsub && !subNames.includes(hsub)) hsub = '';
   $('#hsub').innerHTML = '<option value="">All subcategories</option>' + subNames.map(s => `<option>${esc(s)}</option>`).join(''); $('#hsub').value = hsub;
   $('#hsub').disabled = !hcat;
-  const hex = ex.filter(e => (!hcat || e.category === hcat) && (!hsub || e.subcategory === hsub));
+  const words = hsearch.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = e => [e.category, e.subcategory, e.note, e.shop, e.date, e.currency, e.amount, (+e.amount || 0).toLocaleString(),
+    e.tireBrand, e.tireModel, vName(e.vehicleId), e.odometer].filter(x => x != null && x !== '').join(' ').toLowerCase();
+  const hex = ex.filter(e => (!hcat || e.category === hcat) && (!hsub || e.subcategory === hsub) && (!words.length || words.every(w => hay(e).includes(w))));
   $('#htotal').textContent = hex.length + (hex.length === 1 ? ' entry' : ' entries') + ' · ' + money(sumOf(hex)) + (pendingOf(hex) ? ` (+${pendingOf(hex)} pending)` : '');
 
-  $('#list').innerHTML = hex.map(e => `<div class="item" data-view="${e.id}" style="cursor:pointer"><button class="x" data-del="${e.id}">✕</button>
-    <b>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</b><span style="float:right">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span><br>
-    <small>${esc(e.date)}${e.odometer ? ' · ' + dTxt(+e.odometer) : ''}${e.shop ? ' · ' + esc(e.shop) : ''}${current === 'all' ? ' · ' + esc(vName(e.vehicleId)) : ''}
-    ${e.currency !== dispCur() ? ' · ' + (valOf(e) == null ? 'rate pending' : '≈' + money(valOf(e))) : ''}</small>
-    ${e.note ? `<br><small>${esc(e.note)}</small>` : ''}</div>`).join('') || '<small>No expenses yet.</small>';
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    if (await confirmBox('Delete this entry?', 'Delete', true)) DB.remove('expenses', b.dataset.del);
-  });
-  document.querySelectorAll('[data-view]').forEach(el => el.onclick = ev => {
-    if (ev.target.closest('[data-del]')) return;
-    showDetails(el.dataset.view);
-  });
+  // One line per entry (tap for the details); on a wide screen the same rows line up as a table
+  const head = '<div class="hhead"><span></span><span>Category</span><span>Note / shop</span><span>Date</span><span>Odometer</span><span>Amount</span></div>';
+  $('#list').innerHTML = hex.length ? head + hex.map(e => `<div class="hrow" data-view="${e.id}">${catIcon(e.category)}
+    <span class="hc">${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}${current === 'all' ? `<span class="cv">${esc(vName(e.vehicleId))}</span>` : ''}</span>
+    <span class="hn">${esc(e.note || e.shop || '')}</span>
+    <span class="hm"><span>${esc(e.date)}</span><span>${e.odometer ? dTxt(+e.odometer) : ''}</span>${current === 'all' ? `<span class="hv">${esc(vName(e.vehicleId))}</span>` : ''}</span>
+    <span class="ha">${(+e.amount).toLocaleString()} ${esc(e.currency)}</span></div>`).join('')
+    : `<small>${words.length || hcat ? 'No entries match.' : 'No expenses yet.'}</small>`;
+  document.querySelectorAll('[data-view]').forEach(el => el.onclick = () => showDetails(el.dataset.view));
 
   $('#rlist').innerHTML = rem.map(r => `<div class="item"><button class="x" data-rdel="${r.id}">✕</button><b>${esc(r.name)}</b>
     ${current === 'all' ? '<small> · ' + esc(vName(r.vehicleId)) + '</small>' : ''}<br><small>
@@ -659,8 +669,8 @@ const typeOpts = sel => Object.entries(DB.VEHICLE_TYPES).map(([k, l]) => `<optio
 // ---------- Expense details pop-up ----------
 function showDetails(id) {
   const e = S.expenses.find(x => x.id === id); if (!e) return;
-  const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<tr><td style="color:#aaa;padding:4px 12px 4px 0;vertical-align:top">${k}</td><td>${esc(v)}</td></tr>`;
-  modal(`<h3 style="margin-top:0">${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</h3><table>
+  const row = (k, v) => v === null || v === undefined || v === '' ? '' : `<tr><td style="color:var(--muted);padding:4px 12px 4px 0;vertical-align:top">${k}</td><td>${esc(v)}</td></tr>`;
+  modal(`<h3 style="margin-top:0;display:flex;align-items:center;gap:10px">${catIcon(e.category)}<span>${esc(e.category)}${e.subcategory ? ' · ' + esc(e.subcategory) : ''}</span></h3><table>
     ${row('Vehicle', vName(e.vehicleId))}${row('Date', e.date)}${row('Odometer', e.odometer ? dTxt(+e.odometer) : '')}
     ${row('Amount', (+e.amount).toLocaleString() + ' ' + e.currency)}
     ${e.currency !== dispCur() ? row('In ' + dispCur(), valOf(e) == null ? 'pending' : '≈' + money(valOf(e), 2)) : ''}
@@ -668,9 +678,10 @@ function showDetails(id) {
     ${row(galF() === 1 ? 'Price per liter' : 'Price per gallon', e.pricePerLiter ? +(e.pricePerLiter * galF()).toFixed(3) + ' ' + e.currency : '')}
     ${e.category === 'Fuel' ? row('Full tank', e.fullTank ? 'Yes' : 'No') : ''}
     ${e.tirePos ? row('Tire', ({ front: 'Front', rear: 'Rear', both: 'Front & rear' })[e.tirePos] + (e.tireBrand || e.tireModel ? ' · ' + [e.tireBrand, e.tireModel].filter(Boolean).join(' ') : '')) : ''}${row('Note', e.note)}</table>
-    <div class="row"><button class="ghost" id="mclose">Close</button><button id="medit">Edit</button></div>`);
+    <div class="row"><button class="ghost" id="mclose">Close</button><button class="danger" id="mdel">Delete</button><button id="medit">Edit</button></div>`);
   $('#mclose').onclick = closeModal;
   $('#medit').onclick = () => { closeModal(); startEdit(id); };
+  $('#mdel').onclick = async () => { closeModal(); if (await confirmBox('Delete this entry?', 'Delete', true)) DB.remove('expenses', id); };
 }
 
 // ---------- Edit an entry: the Add form, filled in ----------
@@ -738,6 +749,14 @@ function completeService(id) {
 
 // ---------- Forms ----------
 const cats = () => [...new Set(S.categories.map(c => c.category))];
+// A colored round icon per category; own categories get their first letter and a color of their own
+const CAT_ICONS = { 'Fuel': ['⛽', 25], 'Maintenance': ['🔧', 210], 'Repairs': ['🛠️', 0], 'Parts & Accessories': ['🧩', 275],
+  'Tires': ['🛞', 190], 'Riding Gear': ['🧥', 140], 'Insurance & Registration': ['🛡️', 45], 'Other': ['📦', 0, '0%'] };
+function catIcon(c) {
+  let [ic, h, s] = CAT_ICONS[c] || [];
+  if (!ic) { ic = esc(String(c || '?').trim().charAt(0).toUpperCase() || '?'); h = [...String(c)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7); }
+  return `<span class="cic" style="--h:${h}${s ? ';--s:' + s : ''}">${ic}</span>`;
+}
 // These categories have no subcategory: the note says what it was
 const NO_SUB = ['Fuel', 'Maintenance', 'Tires', 'Riding Gear', 'Other'];
 function initForm() {
