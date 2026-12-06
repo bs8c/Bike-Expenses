@@ -20,6 +20,8 @@ button{color:#fff}button.ghost,.chip,nav button{color:var(--text)}nav button{col
 .sitem{display:flex;align-items:center;gap:14px;text-align:left;background:var(--card);color:var(--text);font-weight:400;margin-top:8px;padding:14px}
 .sitem .ic{font-size:22px;width:28px;text-align:center}.sitem .tx{flex:1;min-width:0}.sitem .tx b{display:block}.sitem .tx small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sitem::after{content:'›';color:var(--muted);font-size:22px}
+.editbar{display:flex;align-items:center;gap:10px;background:var(--b-def);border-left:4px solid #e8590c;border-radius:6px;padding:8px 10px;margin-bottom:6px}
+.editbar span{flex:1}.editbar small{color:var(--muted)}.editbar button{width:auto;margin:0;padding:8px 14px}
 .back{width:auto;background:none;color:#e8590c;padding:4px 0;margin:0;font-weight:600}h4{margin:18px 0 4px}
 [hidden]{display:none!important}
 .period{margin:0 0 10px}
@@ -102,12 +104,13 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
   <h3>By category</h3><div id="bycat"></div>
 </section>
 <section id="add" hidden>
+  <div id="editbar" class="editbar" hidden><span><b>Editing an entry</b><br><small>Change what you need and tap Save changes.</small></span><button type="button" class="ghost" id="editCancel">Cancel</button></div>
   <form id="f">
     <label>Vehicle<select name="vehicleId" id="fveh" required></select></label>
     <label>Date<input type="date" name="date" required></label>
     <label><span id="lblOdo">Odometer (km)</span><input type="number" name="odometer" inputmode="numeric"></label>
     <label>Category<select name="category" id="cat"></select></label>
-    <label>Subcategory<select name="subcategory" id="sub"></select></label>
+    <label id="subwrap">Subcategory<select name="subcategory" id="sub"></select></label>
     <p id="subhint" class="hint" hidden></p>
     <div id="fuel">
       <div class="row"><label><span id="lblLit">Liters</span><input type="number" step="0.01" name="liters" inputmode="decimal"></label>
@@ -126,13 +129,16 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
     <label>Shop / station<input name="shop" list="shops" autocomplete="off"><datalist id="shops"></datalist></label>
     <label>Completes a service reminder<select name="serviceDone" id="svc"></select></label>
     <label>Note<textarea name="note" rows="2"></textarea></label>
-    <button>Save expense</button>
+    <button id="fsave">Save expense</button>
   </form>
 </section>
 <section id="history" hidden><select id="hperiod" class="period"></select>
   <div class="row"><select id="hcat" class="period"></select><select id="hsub" class="period"></select></div>
   <p id="htotal" style="color:#aaa;margin:0 0 8px"></p><div id="list"></div></section>
 <section id="service" hidden>
+  <p class="hint">A reminder counts down by distance, by time, or both, and whichever comes first wins. Fill in when it was last done so the countdown can start.
+    Each reminder shows on Home as a banner that turns orange when it's getting close and red when it's due. When the service is done, tap the banner's ✓
+    (or pick the reminder under "Completes a service reminder" when you log the expense) and the countdown starts again.</p>
   <div id="rlist"></div>
   <h3>Add a reminder</h3>
   <form id="fr">
@@ -166,6 +172,7 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
       <form id="fv"><label>Type<select name="type" id="vtype"></select></label>
       <label>Make & model<input name="modelSearch" placeholder="Type to search, e.g. DL650 or Golf" autocomplete="off"></label><div class="mlist"></div>
       <label>Year<input type="number" name="year" inputmode="numeric" placeholder="optional"></label>
+      <label><span class="lblStart">Odometer when you got it (km)</span><input type="number" name="startKm" inputmode="numeric" placeholder="optional, e.g. 12500"></label>
       <label>Name<input name="name" placeholder="e.g. My Yamaha" required></label>
       <button>Add vehicle</button></form>
     </details>

@@ -296,6 +296,6 @@ export const TIRE_BRANDS = ['Michelin', 'Pirelli', 'Metzeler', 'Bridgestone', 'C
 export const VEHICLE_TYPES = { motorcycle: '🏍️ Motorcycle', car: '🚗 Car', truck: '🚚 Truck', scooter: '🛵 Scooter', bicycle: '🚲 Bicycle', other: '🚙 Other' };
 
 export const DEFAULT_CATEGORIES = {
-  'Fuel': [], 'Maintenance': ['Oil change', 'Chain lube', 'Air filter'], 'Repairs': [], 'Parts & Accessories': [],
+  'Fuel': [], 'Maintenance': [], 'Repairs': [], 'Parts & Accessories': [],
   'Tires': [], 'Riding Gear': [], 'Insurance & Registration': ['Insurance', 'Registration'], 'Other': []
 };

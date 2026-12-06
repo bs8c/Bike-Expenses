@@ -196,7 +196,8 @@ $('#veh').onchange = e => { current = e.target.value; localStorage.setItem('veh'
 const icon = t => (DB.VEHICLE_TYPES[t] || DB.VEHICLE_TYPES.other).split(' ')[0];
 const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? icon(v.type) + ' ' + v.name : '?'; };
 const inView = x => current === 'all' || x.vehicleId === current;
-const kmOf = vid => Math.max(0, ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
+const startOf = vid => +(S.vehicles.find(v => v.id === vid) || {}).startKm || 0;   // odometer when the owner got it
+const kmOf = vid => Math.max(startOf(vid), ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
 // ---------- Vehicle model list (models.json from Wikidata) ----------
 // Motorcycles and scooters search models.json; cars and trucks search cars.json; bicycles and other get no list. Each file loads once, on first use.
@@ -472,11 +473,13 @@ function initExplore() {
   modelPicker(f, null, p => showExplore(f.type.value, p));
   f.onsubmit = e => { e.preventDefault(); const m = f.getModel(); if (m) showExplore(f.type.value, m); };
 }
-// Opening Explore with a vehicle selected shows that vehicle's model straight away
+// Opening Explore clears the search; with a vehicle selected it shows that vehicle's model straight away
 function openExplore() {
   const v = current !== 'all' && S.vehicles.find(x => x.id === current), f = $('#fx');
-  if (v && v.model && ['motorcycle', 'scooter', 'car', 'truck'].includes(v.type) && !f.modelSearch.value) {
-    f.type.value = v.type; f.modelSearch.value = vModelText(v);
+  modelPicker(f, null, p => showExplore(f.type.value, p));   // empty search box every time
+  $('#xres').innerHTML = '';
+  if (v && v.model && ['motorcycle', 'scooter', 'car', 'truck'].includes(v.type)) {
+    f.type.value = v.type;
     showExplore(v.type, { ...v.model, text: vModelText(v) });
   }
 }
@@ -531,14 +534,16 @@ function refresh() {
   $('#lblOdo').textContent = `Odometer (${dU()})`;
   $('#lblLit').textContent = galF() === 1 ? 'Liters' : 'Gallons ' + vU().slice(4);
   $('#lblPpl').textContent = galF() === 1 ? 'Price per liter' : 'Price per gallon';
+  document.querySelectorAll('.lblStart').forEach(l => l.textContent = `Odometer when you got it (${dU()})`);
   $('#fr').everyKm.placeholder = 'Every ' + dU(); $('#fr').lastKm.placeholder = 'at ' + dU();
   if (current === 'all') { $('#odo').textContent = '–'; $('#perkm').textContent = '–'; $('#cons').textContent = '–'; }
   else {
-    const odoNow = Math.max(0, ...allEx.map(e => +e.odometer || 0));
+    const odoNow = kmOf(current);
     $('#odo').textContent = odoNow ? dTxt(odoNow) : '–';
     const before = from ? allEx.filter(e => e.date < from && +e.odometer) : [];
     const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0;
-    const min = before.length ? Math.max(...before.map(e => +e.odometer)) : (kms.length ? Math.min(...kms) : 0);
+    const owned = startOf(current);
+    const min = before.length ? Math.max(...before.map(e => +e.odometer)) : (kms.length ? Math.min(...kms, ...(owned ? [owned] : [])) : 0);
     const fuelCost = sumOf(ex.filter(e => e.category === 'Fuel'));
     $('#perkm').textContent = odo > min && fuelCost ? money(fuelCost / toD(odo - min), 2) : '–';
     let start = null, lit = 0, L = 0, K = 0;
@@ -604,20 +609,22 @@ function refresh() {
   $('#glist').innerHTML = S.vehicles.map(v => `<details class="item"><summary>${esc(icon(v.type) + ' ' + v.name)}${v.model ? ' <small>· ' + esc(vModelText(v)) + (v.year ? ' ' + v.year : '') + '</small>' : ''}</summary>
     <form data-veh="${v.id}"><input name="name" value="${esc(v.name)}" required><select name="type">${typeOpts(v.type)}</select>
     <label>Make & model<input name="modelSearch" placeholder="Type to search" autocomplete="off"></label><div class="mlist"></div>
-    <label>Year<input type="number" name="year" inputmode="numeric" value="${v.year || ''}" placeholder="optional"></label><button>Save changes</button></form>
+    <label>Year<input type="number" name="year" inputmode="numeric" value="${v.year || ''}" placeholder="optional"></label>
+    <label>Odometer when you got it (${dU()})<input type="number" name="startKm" inputmode="numeric" value="${v.startKm ? Math.round(toD(v.startKm)) : ''}" placeholder="optional"></label><button>Save changes</button></form>
     <button class="danger" data-vdel="${v.id}">Delete vehicle</button></details>`).join('') || '<small>No vehicles yet.</small>';
   document.querySelectorAll('[data-veh]').forEach(f => {
     const v = S.vehicles.find(x => x.id === f.dataset.veh);
     modelPicker(f, v.model ? { ...v.model, text: vModelText(v) } : null);
     f.onsubmit = async e => {
-      e.preventDefault(); const name = f.name.value.trim(), type = f.type.value, year = +f.year.value || null;
+      e.preventDefault(); const name = f.name.value.trim(), type = f.type.value, year = +f.year.value || null, startKm = fromD(f.startKm.value);
       const m = f.getModel(), model = m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null;
       const oldTxt = vModelText(v), newTxt = m ? m.text : '';
       const changes = [name !== v.name || type !== v.type ? `name "${esc(v.name)}" → "${esc(icon(type) + ' ' + name)}"` : '',
         newTxt !== oldTxt ? `model "${esc(oldTxt || 'none')}" → "${esc(newTxt || 'none')}"` : '',
-        year !== (v.year || null) ? `year ${v.year || 'none'} → ${year || 'none'}` : ''].filter(Boolean);
+        year !== (v.year || null) ? `year ${v.year || 'none'} → ${year || 'none'}` : '',
+        startKm !== (v.startKm || null) ? `starting odometer ${v.startKm ? dTxt(v.startKm) : 'none'} → ${startKm ? dTxt(startKm) : 'none'}` : ''].filter(Boolean);
       if (!changes.length) return;
-      if (await confirmBox('Change ' + changes.join('<br>') + '?')) { DB.edit('vehicles', v.id, { name, type, model, year }); setTimeout(shareCustomModels, 1500); }
+      if (await confirmBox('Change ' + changes.join('<br>') + '?')) { DB.edit('vehicles', v.id, { name, type, model, year, startKm }); setTimeout(shareCustomModels, 1500); }
     };
   });
   document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
@@ -661,9 +668,44 @@ function showDetails(id) {
     ${row(galF() === 1 ? 'Price per liter' : 'Price per gallon', e.pricePerLiter ? +(e.pricePerLiter * galF()).toFixed(3) + ' ' + e.currency : '')}
     ${e.category === 'Fuel' ? row('Full tank', e.fullTank ? 'Yes' : 'No') : ''}
     ${e.tirePos ? row('Tire', ({ front: 'Front', rear: 'Rear', both: 'Front & rear' })[e.tirePos] + (e.tireBrand || e.tireModel ? ' · ' + [e.tireBrand, e.tireModel].filter(Boolean).join(' ') : '')) : ''}${row('Note', e.note)}</table>
-    <button class="ghost" id="mclose">Close</button>`);
+    <div class="row"><button class="ghost" id="mclose">Close</button><button id="medit">Edit</button></div>`);
   $('#mclose').onclick = closeModal;
+  $('#medit').onclick = () => { closeModal(); startEdit(id); };
 }
+
+// ---------- Edit an entry: the Add form, filled in ----------
+let editing = null;
+function startEdit(id) {
+  const e = S.expenses.find(x => x.id === id); if (!e) return;
+  const f = $('#f'); editing = e;
+  f.reset(); fuelEdits = [];
+  f.vehicleId.value = e.vehicleId; initForm();
+  f.date.value = e.date || today();
+  f.odometer.value = e.odometer ? Math.round(toD(e.odometer)) : '';
+  if (cats().includes(e.category)) { f.category.value = e.category; lastCat = e.category; }
+  onCategory();
+  f.subcategory.value = e.subcategory || ''; lastSub = f.subcategory.value; showSubHint();
+  f.amount.value = e.amount ?? ''; f.currency.value = e.currency || 'MKD';
+  f.shop.value = e.shop || ''; f.note.value = e.note || '';
+  f.liters.value = e.liters ? +(e.liters / galF()).toFixed(2) : '';
+  f.pricePerLiter.value = e.pricePerLiter ? +(e.pricePerLiter * galF()).toFixed(3) : '';
+  f.fullTank.checked = !!e.fullTank;
+  f.tirePos.value = e.tirePos || '';
+  const known = DB.TIRE_BRANDS.includes(e.tireBrand);
+  f.tireBrand.value = !e.tireBrand ? '' : known ? e.tireBrand : '__other';
+  f.tireBrandOther.value = known ? '' : e.tireBrand || ''; $('#tbrandOther').hidden = known || !e.tireBrand;
+  f.tireModel.value = e.tireModel || '';
+  f.serviceDone.value = '';
+  $('#editbar').hidden = false; $('#fsave').textContent = 'Save changes';
+  show('add'); window.scrollTo(0, 0);
+}
+function endEdit() {
+  const f = $('#f'), keep = { v: f.vehicleId.value, c: f.category.value };
+  editing = null; $('#editbar').hidden = true; $('#fsave').textContent = 'Save expense';
+  f.reset(); fuelEdits = []; $('#tbrandOther').hidden = true; f.date.value = today();
+  f.vehicleId.value = keep.v; initForm(); if (cats().includes(keep.c)) f.category.value = keep.c; onCategory();
+}
+$('#editCancel').onclick = () => { endEdit(); show('history'); };
 
 // ---------- Complete a service from the banner ----------
 function completeService(id) {
@@ -687,7 +729,8 @@ function completeService(id) {
     f.vehicleId.value = r.vehicleId; initForm();
     f.date.value = date; f.odometer.value = odo;
     if (cats().includes('Maintenance')) { f.category.value = 'Maintenance'; lastCat = 'Maintenance'; onCategory(); }
-    if ([...f.subcategory.options].some(o => o.value === r.name)) f.subcategory.value = r.name;
+    if ([...f.subcategory.options].some(o => o.value === r.name) && !$('#subwrap').hidden) f.subcategory.value = r.name;
+    else if (!f.note.value) f.note.value = r.name;
     f.serviceDone.value = r.id;
     show('add');
   };
@@ -695,6 +738,8 @@ function completeService(id) {
 
 // ---------- Forms ----------
 const cats = () => [...new Set(S.categories.map(c => c.category))];
+// These categories have no subcategory: the note says what it was
+const NO_SUB = ['Fuel', 'Maintenance', 'Tires', 'Riding Gear', 'Other'];
 function initForm() {
   const f = $('#f'); if (!f.date.value) f.date.value = today();
   const vid = f.vehicleId.value; f.odometer.placeholder = vid && kmOf(vid) ? 'last: ' + Math.round(toD(kmOf(vid))) : '';
@@ -733,6 +778,9 @@ function onCategory() {
   tireModelOptions();
   const sel = $('#sub'), keepSub = sel.value;
   const subs = [...new Set(S.categories.filter(c => c.category === cat && c.subcategory).map(c => c.subcategory))];
+  const editSub = editing && editing.category === cat && editing.subcategory;
+  if (editSub && !subs.includes(editSub)) subs.push(editSub);
+  $('#subwrap').hidden = NO_SUB.includes(cat) && !editSub;
   if (cat === 'Repairs' && feature('repairs')) {
     // Repair presets in groups, then your own names, then names other riders added that went live
     const groups = {}, known = new Set(DB.REPAIR_PRESETS.map(p => norm(p.n)));
@@ -747,6 +795,7 @@ function onCategory() {
     sel.innerHTML = '<option value="">None</option>' + subs.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="__new">＋ Add new subcategory…</option>';
     sel.value = subs.includes(keepSub) ? keepSub : '';
   }
+  if ($('#subwrap').hidden) sel.value = '';
   showSubHint();
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
@@ -807,7 +856,8 @@ $('#f').onsubmit = async e => {
   const f = e.target, x = Object.fromEntries(new FormData(f));
   if (!x.vehicleId) return alert('Add a vehicle first (Settings → Garage).');
   if (x.subcategory === '__new') x.subcategory = '';
-  const isFuel = x.category === 'Fuel', amount = +x.amount;
+  const isFuel = x.category === 'Fuel', amount = +x.amount, old = editing;
+  if (old && !await confirmBox('Save the changes to this entry?')) return;
   const rate = navigator.onLine ? await DB.rateToMkd(x.currency, x.date) : (x.currency === 'MKD' ? 1 : null);
   const g = galF(), round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
   const data = { vehicleId: x.vehicleId, date: x.date, odometer: fromD(x.odometer), category: x.category, subcategory: x.subcategory || '',
@@ -816,7 +866,15 @@ $('#f').onsubmit = async e => {
     pricePerLiter: isFuel && +x.pricePerLiter ? round(x.pricePerLiter / g, 4) : null,
     fullTank: isFuel && f.fullTank.checked };
   const dc = dispCur();
-  if (dc !== 'MKD' && dc !== x.currency && navigator.onLine) {
+  if (old) {
+    // Same amount, currency and date: keep the locked rates. Otherwise they are fetched again (later, if offline).
+    const same = old.currency === x.currency && old.date === x.date && +old.amount === amount;
+    if (same) Object.assign(data, { rate: old.rate ?? null, amountMkd: old.amountMkd ?? null });
+    Object.assign(data, same && old.dispCur ? { dispCur: old.dispCur, dispAmt: old.dispAmt } : { dispCur: null, dispAmt: null },
+      { tirePos: null, tireBrand: null, tireModel: null, repairGroup: null });
+    filling.delete(old.id); [...filling].filter(k => k.startsWith('d:' + old.id)).forEach(k => filling.delete(k));
+  }
+  if (dc !== 'MKD' && dc !== x.currency && navigator.onLine && !data.dispCur) {
     const r = await DB.rateBetween(x.currency, dc, x.date);
     if (r != null) Object.assign(data, { dispCur: dc, dispAmt: Math.round(amount * r * 100) / 100 });
   }
@@ -830,11 +888,12 @@ $('#f').onsubmit = async e => {
     data.tireBrand = (x.tireBrand === '__other' ? (x.tireBrandOther || '').trim() : x.tireBrand || '').slice(0, 40);
     data.tireModel = (x.tireModel || '').trim().slice(0, 60);
   }
-  DB.add('expenses', data);
+  if (old) DB.edit('expenses', old.id, data); else DB.add('expenses', data);
   if (data.shop) DB.put('shops', slug(data.shop), { name: data.shop, type: isFuel ? 'station' : 'shop' });
   if (x.subcategory && !S.categories.some(c => c.category === x.category && c.subcategory === x.subcategory))
     DB.put('categories', slug(x.category + '-' + x.subcategory), { category: x.category, subcategory: x.subcategory });
   if (x.serviceDone) DB.edit('reminders', x.serviceDone, { lastDate: x.date, lastKm: data.odometer });
+  if (old) { endEdit(); show('history'); return; }
   const keep = { v: x.vehicleId, c: x.category, cur: x.currency };
   f.reset(); fuelEdits = []; $('#tbrandOther').hidden = true; f.date.value = today(); f.vehicleId.value = keep.v; f.category.value = keep.c; f.currency.value = keep.cur;
   show('home');
@@ -849,7 +908,7 @@ $('#fr').onsubmit = e => {
 $('#fv').onsubmit = async e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
   const m = e.target.getModel();
-  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null,
+  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null, startKm: fromD(x.startKm),
     model: m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null });
   if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
   e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); setTimeout(shareCustomModels, 1500); modelPicker(e.target);
