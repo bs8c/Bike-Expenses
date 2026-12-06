@@ -1,4 +1,4 @@
-const CACHE = 'bike-v9';
+const CACHE = 'bike-v10';
 const FILES = ['./', 'index.html', 'app.js', 'db.js', 'manifest.json', 'icon.svg', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));

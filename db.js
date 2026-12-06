@@ -297,5 +297,5 @@ export const VEHICLE_TYPES = { motorcycle: '🏍️ Motorcycle', car: '🚗 Car'
 
 export const DEFAULT_CATEGORIES = {
   'Fuel': [], 'Maintenance': [], 'Repairs': [], 'Parts & Accessories': [],
-  'Tires': [], 'Riding Gear': [], 'Insurance & Registration': ['Insurance', 'Registration'], 'Other': []
+  'Tires': [], 'Riding Gear': [], 'Tools': [], 'Insurance & Registration': ['Insurance', 'Registration'], 'Other': []
 };

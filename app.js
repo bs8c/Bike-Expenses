@@ -111,6 +111,7 @@ DB.onUser(user => {
     S[name] = data; loaded[name] = !fromCache || loaded[name];
     cached = fromCache; pending = hasPending;
     if (name === 'categories' && !fromCache && !data.length) seedCategories();
+    else if (name === 'categories' && !fromCache) addMissingPresets(data);
     if (name === 'settings' && !data.reminderEmail && user.email) DB.saveSettings({ reminderEmail: user.email });
     if (name === 'expenses') { fillRates(); fillDisp(); }
     if (name === 'settings') { applyTheme(U().theme); fillDisp(); }
@@ -133,6 +134,13 @@ async function shareCustomModels() {
   }
 }
 
+// Preset categories added in later versions (e.g. Tools) appear for existing accounts too
+let presetsChecked = false;
+function addMissingPresets(data) {
+  if (presetsChecked) return; presetsChecked = true;
+  Object.keys(DB.DEFAULT_CATEGORIES).filter(c => !data.some(x => x.category === c))
+    .forEach(c => DB.put('categories', slug(c), { category: c, subcategory: '' }));
+}
 function seedCategories() {
   Object.entries(DB.DEFAULT_CATEGORIES).forEach(([c, subs]) => {
     DB.put('categories', slug(c), { category: c, subcategory: '' });
@@ -195,6 +203,7 @@ function openSub(name) {
   $('#smenu').hidden = !!name;
   document.querySelectorAll('.spage').forEach(p => p.hidden = p.id !== 'sp-' + name);
   if (name === 'garage' && !S.vehicles.length) $('#addveh').open = true;
+  if (name === 'categories') showCatList();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => openSub(b.dataset.sp));
@@ -529,6 +538,10 @@ function refresh() {
   $('#veh').innerHTML = '<option value="all">All vehicles</option>' + vOpts; $('#veh').value = current;
   ['#fveh', '#rveh'].forEach(s => { const el = $(s), keep = el.value; el.innerHTML = vOpts;
     el.value = keep && S.vehicles.some(v => v.id === keep) ? keep : (current !== 'all' ? current : (S.vehicles[0] || {}).id || ''); });
+  // Add uses the vehicle picked at the top; the form's own picker only shows on "All vehicles"
+  if (current !== 'all' && !editing) $('#fveh').value = current;
+  $('#fvehwrap').hidden = current !== 'all' && !(editing && editing.vehicleId !== current);
+  renderRemPresets();
 
   const allEx = S.expenses.filter(inView);
   const years = [...new Set([new Date().getFullYear(), ...allEx.map(e => +String(e.date).slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
@@ -546,10 +559,18 @@ function refresh() {
   $('#lblPpl').textContent = galF() === 1 ? 'Price per liter' : 'Price per gallon';
   document.querySelectorAll('.lblStart').forEach(l => l.textContent = `Odometer when you got it (${dU()})`);
   $('#fr').everyKm.placeholder = 'Every ' + dU(); $('#fr').lastKm.placeholder = 'at ' + dU();
-  if (current === 'all') { $('#odo').textContent = '–'; $('#perkm').textContent = '–'; $('#cons').textContent = '–'; }
+  // Distance: covered since logging started (from the starting odometer, else the first logged reading)
+  const covered = vid => { const k = S.expenses.filter(e => e.vehicleId === vid && +e.odometer).map(e => +e.odometer);
+    const base = startOf(vid) || (k.length ? Math.min(...k) : 0); return Math.max(0, kmOf(vid) - base); };
+  if (current === 'all') {
+    const tot = S.vehicles.reduce((s, v) => s + covered(v.id), 0);
+    $('#odo').textContent = tot ? dTxt(tot) : '–'; $('#odoNow').textContent = S.vehicles.length > 1 ? 'all vehicles' : '';
+  } else {
+    const now = kmOf(current);
+    $('#odo').textContent = now ? dTxt(covered(current)) : '–'; $('#odoNow').textContent = now ? 'Odometer ' + dTxt(now) : '';
+  }
+  if (current === 'all') { $('#perkm').textContent = '–'; $('#cons').textContent = '–'; }
   else {
-    const odoNow = kmOf(current);
-    $('#odo').textContent = odoNow ? dTxt(odoNow) : '–';
     const before = from ? allEx.filter(e => e.date < from && +e.odometer) : [];
     const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0;
     const owned = startOf(current);
@@ -655,6 +676,7 @@ function refresh() {
 function renderSettings() {
   const n = S.vehicles.length, nc = cats().length, u = U();
   $('#sumGarage').textContent = n ? plural(n, 'vehicle') : 'Add your first vehicle';
+  renderCategories();
   $('#sumCategories').textContent = plural(nc, 'category').replace('categorys', 'categories');
   $('#sumUnits').textContent = [dU(), consLabel(), dispCur(), { auto: 'automatic theme', dark: 'dark theme', light: 'light theme' }[u.theme] || 'automatic theme'].join(' · ');
   $('#sumReminders').textContent = S.settings.reminderEmail || 'Reminder email';
@@ -751,19 +773,19 @@ function completeService(id) {
 const cats = () => [...new Set(S.categories.map(c => c.category))];
 // A colored round icon per category; own categories get their first letter and a color of their own
 const CAT_ICONS = { 'Fuel': ['⛽', 25], 'Maintenance': ['🔧', 210], 'Repairs': ['🛠️', 0], 'Parts & Accessories': ['🧩', 275],
-  'Tires': ['🛞', 190], 'Riding Gear': ['🧥', 140], 'Insurance & Registration': ['🛡️', 45], 'Other': ['📦', 0, '0%'] };
+  'Tires': ['🛞', 190], 'Riding Gear': ['🧥', 140], 'Tools': ['🧰', 330], 'Insurance & Registration': ['🛡️', 45], 'Other': ['📦', 0, '0%'] };
 function catIcon(c) {
   let [ic, h, s] = CAT_ICONS[c] || [];
   if (!ic) { ic = esc(String(c || '?').trim().charAt(0).toUpperCase() || '?'); h = [...String(c)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7); }
   return `<span class="cic" style="--h:${h}${s ? ';--s:' + s : ''}">${ic}</span>`;
 }
 // These categories have no subcategory: the note says what it was
-const NO_SUB = ['Fuel', 'Maintenance', 'Tires', 'Riding Gear', 'Other'];
+const NO_SUB = ['Fuel', 'Maintenance', 'Tires', 'Riding Gear', 'Tools', 'Other'];
 function initForm() {
   const f = $('#f'); if (!f.date.value) f.date.value = today();
   const vid = f.vehicleId.value; f.odometer.placeholder = vid && kmOf(vid) ? 'last: ' + Math.round(toD(kmOf(vid))) : '';
   const keep = f.category.value, opts = cats().map(c => `<option>${esc(c)}</option>`).join('');
-  $('#cat').innerHTML = opts + '<option value="__new">＋ Add new category…</option>'; $('#catfrom').innerHTML = opts; $('#cats').innerHTML = opts;
+  $('#cat').innerHTML = opts + '<option value="__new">＋ Add new category…</option>';
   if (cats().includes(keep)) f.category.value = keep;
   if (!$('#cur').options.length) { $('#cur').innerHTML = DB.CURRENCIES.map(c => `<option>${c}</option>`).join(''); f.currency.value = 'MKD'; }
   const keepSvc = $('#svc').value;
@@ -816,6 +838,7 @@ function onCategory() {
   }
   if ($('#subwrap').hidden) sel.value = '';
   showSubHint();
+  $('#nearby').hidden = !isFuel;
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
 function askText(title, placeholder) {
@@ -918,11 +941,25 @@ $('#f').onsubmit = async e => {
   show('home');
 };
 
+// Reminder types to pick from; "Other…" lets you type your own. You fill in when it's due.
+const REM_PRESETS = { all: ['Oil change', 'Scheduled maintenance', 'Air filter change'],
+  car: ['Tire rotation', 'AC filter change'], bike: ['Chain lube', 'Chain adjustment'] };
+function renderRemPresets() {
+  const sel = $('#rpreset'), keep = sel.value, v = S.vehicles.find(x => x.id === $('#rveh').value) || {};
+  const car = ['car', 'truck'].includes(v.type), bike = ['motorcycle', 'scooter', 'bicycle'].includes(v.type);
+  const list = [...REM_PRESETS.all, ...(car || !bike ? REM_PRESETS.car : []), ...(bike || !car ? REM_PRESETS.bike : [])];
+  sel.innerHTML = '<option value="">Reminder type…</option>' + list.map(n => `<option>${esc(n)}</option>`).join('') + '<option value="__other">Other…</option>';
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : '';
+  $('#rname').hidden = sel.value !== '__other'; $('#rname').required = sel.value === '__other';
+}
+$('#rveh').onchange = renderRemPresets;
+$('#rpreset').onchange = () => { renderRemPresets(); if (!$('#rname').hidden) $('#rname').focus(); };
 $('#fr').onsubmit = e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
-  DB.add('reminders', { vehicleId: x.vehicleId, name: x.name, everyKm: fromD(x.everyKm), everyMonths: +x.everyMonths || null,
+  const name = (x.preset === '__other' ? x.name || '' : x.preset || '').trim(); if (!name) return;
+  DB.add('reminders', { vehicleId: x.vehicleId, name, everyKm: fromD(x.everyKm), everyMonths: +x.everyMonths || null,
     lastDate: x.lastDate || null, lastKm: fromD(x.lastKm) });
-  e.target.reset();
+  const vid = x.vehicleId; e.target.reset(); $('#rveh').value = vid; renderRemPresets();
 };
 $('#fv').onsubmit = async e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
@@ -932,24 +969,182 @@ $('#fv').onsubmit = async e => {
   if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
   e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); setTimeout(shareCustomModels, 1500); modelPicker(e.target);
 };
-$('#fc').onsubmit = e => {
-  e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
-  DB.put('categories', slug(x.category + (x.subcategory ? '-' + x.subcategory : '')), { category: x.category.trim(), subcategory: x.subcategory.trim() });
-  e.target.reset();
-};
-$('#frn').onsubmit = async e => {
-  e.preventDefault(); const from = e.target.from.value, to = e.target.to.value.trim();
-  if (!to || to === from) return;
-  if (await confirmBox(`Rename category "${esc(from)}" to "${esc(to)}"? All its expenses move with it.`)) {
-    DB.writeMany([...S.categories.filter(c => c.category === from).map(c => ['categories', c.id, { category: to }]),
-      ...S.expenses.filter(x => x.category === from).map(x => ['expenses', x.id, { category: to }])]); e.target.reset();
-  }
-};
 $('#fe').onsubmit = async e => {
   e.preventDefault(); const email = e.target.email.value.trim(), old = S.settings.reminderEmail || '';
   if (email === old) return;
   if (await confirmBox(`Change reminder email from "${esc(old || 'none')}" to "${esc(email)}"?`)) DB.saveSettings({ reminderEmail: email });
   else e.target.email.value = old;
+};
+
+// ---------- Nearby fuel stations from OpenStreetMap (needs internet and location) ----------
+function distKm(a, b, c, d) {
+  const r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(x));
+}
+async function nearbyStations(lat, lon) {
+  const q = `[out:json][timeout:20];nwr["amenity"="fuel"](around:10000,${lat.toFixed(5)},${lon.toFixed(5)});out center tags 80;`;
+  for (const u of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+    try {
+      const r = await fetch(u, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (!r.ok) continue;
+      const seen = new Set();
+      return ((await r.json()).elements || []).map(el => {
+        const t = el.tags || {}, la = el.lat ?? (el.center || {}).lat, lo = el.lon ?? (el.center || {}).lon;
+        const brand = (t.brand || t.operator || '').trim(), name = (t.name || '').trim();
+        const label = (brand && name ? (norm(name).includes(norm(brand)) ? name : `${brand} ${name}`) : brand || name || 'Fuel station').slice(0, 60);
+        const street = t['addr:street'] ? t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '') : '';
+        return { label, addr: [street, t['addr:city']].filter(Boolean).join(', '), d: la == null ? 99 : distKm(lat, lon, la, lo) };
+      }).sort((a, b) => a.d - b.d).filter(s => { const k = norm(s.label) + Math.round(s.d * 10); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15);
+    } catch (e) {}
+  }
+  return null;
+}
+const nearTxt = km => mi() ? (km / MI).toFixed(1) + ' mi' : km < 1 ? Math.round(km * 100) * 10 + ' m' : km.toFixed(1) + ' km';
+$('#nearby').onclick = async () => {
+  if (!navigator.onLine) return alert('Nearby needs internet. Type the station name instead.');
+  if (!navigator.geolocation) return alert('This browser can\'t share your location. Type the station name instead.');
+  let cancelled = false;
+  modal('<p>📍 Finding fuel stations near you…</p><button class="ghost" id="mclose">Cancel</button>');
+  $('#mclose').onclick = () => { cancelled = true; closeModal(); };
+  let pos;
+  try { pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 15000, maximumAge: 300000 })); }
+  catch (e) {
+    if (!cancelled) { closeModal(); alert(e.code === 1 ? 'Location is blocked for this app. Allow location in your browser settings, or type the station name.' : 'Couldn\'t get your location. Type the station name instead.'); }
+    return;
+  }
+  if (cancelled) return;
+  const list = await nearbyStations(pos.coords.latitude, pos.coords.longitude);
+  if (cancelled) return;
+  if (!list) { closeModal(); return alert('Couldn\'t reach the station list right now. Type the station name instead.'); }
+  if (!list.length) { closeModal(); return alert('No fuel stations found within 10 km. Type the station name instead.'); }
+  modal(`<h3 style="margin-top:0">📍 Nearby fuel stations</h3><div class="stlist">${list.map((s, i) =>
+    `<button type="button" class="sitem" data-st="${i}"><span class="tx"><b>${esc(s.label)}</b><small>${esc([nearTxt(s.d), s.addr].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>
+    <button class="ghost" id="mclose">Cancel</button><p class="hint" style="margin-top:8px">Station data © OpenStreetMap contributors</p>`);
+  $('#mclose').onclick = closeModal;
+  document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { $('#f').shop.value = list[+b.dataset.st].label; closeModal(); });
+};
+
+// ---------- Settings → Categories: presets are locked, your own can be renamed or deleted ----------
+const isPresetCat = c => Object.prototype.hasOwnProperty.call(DB.DEFAULT_CATEGORIES, c);
+const presetSubs = c => c === 'Repairs' ? DB.REPAIR_PRESETS.map(p => p.n) : (DB.DEFAULT_CATEGORIES[c] || []);
+const ownSubs = c => [...new Set(S.categories.filter(x => x.category === c && x.subcategory && !presetSubs(c).some(p => norm(p) === norm(x.subcategory)))
+  .map(x => x.subcategory))].sort((a, b) => a.localeCompare(b));
+const usedBy = (c, s) => S.expenses.filter(e => e.category === c && (s === undefined || e.subcategory === s)).length;
+let catOpen = null;
+function renderCategories() {
+  const order = [...Object.keys(DB.DEFAULT_CATEGORIES), ...cats().filter(c => !isPresetCat(c)).sort((a, b) => a.localeCompare(b))].filter(c => cats().includes(c));
+  $('#clist').innerHTML = order.map(c => {
+    const n = usedBy(c), info = [isPresetCat(c) ? '🔒 Preset' : 'Yours',
+      NO_SUB.includes(c) ? 'uses the note' : plural(presetSubs(c).length + ownSubs(c).length, 'subcategory').replace('subcategorys', 'subcategories'),
+      plural(n, 'expense')].join(' · ');
+    return `<button type="button" class="sitem" data-cat="${esc(c)}">${catIcon(c)}<span class="tx"><b>${esc(c)}</b><small>${info}</small></span></button>`;
+  }).join('');
+  document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => openCat(b.dataset.cat));
+  if (catOpen) { if (cats().includes(catOpen)) renderCatSubs(); else showCatList(); }
+}
+function showCatList() {
+  catOpen = null; $('#catDetail').hidden = true; $('#catList').hidden = false; $('#sp-categories > .back').hidden = false;
+}
+function openCat(c) {
+  catOpen = c; $('#catList').hidden = true; $('#sp-categories > .back').hidden = true;
+  const d = $('#catDetail'), preset = isPresetCat(c), noSub = NO_SUB.includes(c);
+  d.hidden = false;
+  d.innerHTML = `<button type="button" class="back" id="cback">‹ Categories</button>
+    <h3 style="display:flex;align-items:center;gap:10px">${catIcon(c)}<span>${esc(c)}</span>${preset ? '<small>🔒</small>' : ''}</h3>
+    ${preset ? '<p class="hint">Preset category: it can\'t be renamed or deleted.</p>'
+      : '<div class="row"><button type="button" class="ghost" id="cren">Rename</button><button type="button" class="danger" id="cdel">Delete</button></div>'}
+    ${noSub ? '<p class="hint">This category has no subcategories: write what it was in the note.</p>'
+      : `<h4>Subcategories</h4><div id="csubs"></div>
+    <form id="fsub" class="row addrow"><input name="sub" placeholder="New subcategory" required autocomplete="off"><button>Add</button></form>`}`;
+  $('#cback').onclick = showCatList;
+  if (!preset) { $('#cren').onclick = () => renameCat(c); $('#cdel').onclick = () => deleteCat(c); }
+  if (!noSub) {
+    $('#fsub').onsubmit = e => {
+      e.preventDefault(); const name = e.target.sub.value.trim(); if (!name) return;
+      if ([...presetSubs(c), ...ownSubs(c)].some(s => norm(s) === norm(name))) return alert(`"${name}" is already there.`);
+      DB.put('categories', slug(c + '-' + name), { category: c, subcategory: name });
+      S.categories.push({ category: c, subcategory: name }); e.target.reset(); renderCatSubs();
+    };
+    renderCatSubs();
+  }
+  window.scrollTo(0, 0);
+}
+function renderCatSubs() {
+  const c = catOpen, box = $('#csubs'); if (!box) return;
+  const pre = presetSubs(c), own = ownSubs(c);
+  const preHtml = !pre.length ? '' : pre.length > 6
+    ? `<details><summary>${pre.length} preset ${c === 'Repairs' ? 'repairs' : 'subcategories'} 🔒</summary>${pre.map(s => `<div class="sublock">🔒 ${esc(s)}</div>`).join('')}</details>`
+    : pre.map(s => `<div class="subrow"><span>${esc(s)}</span><small>🔒</small></div>`).join('');
+  box.innerHTML = preHtml + own.map(s => `<div class="subrow"><span>${esc(s)} <small style="color:var(--muted)">${usedBy(c, s) ? '· ' + plural(usedBy(c, s), 'expense') : ''}</small></span>
+    <button type="button" class="ghost" data-sren="${esc(s)}">Rename</button><button type="button" class="ghost" data-sdel="${esc(s)}">✕</button></div>`).join('')
+    + (!pre.length && !own.length ? '<p class="hint">No subcategories yet.</p>' : '');
+  box.querySelectorAll('[data-sren]').forEach(b => b.onclick = () => renameSub(c, b.dataset.sren));
+  box.querySelectorAll('[data-sdel]').forEach(b => b.onclick = () => deleteSub(c, b.dataset.sdel));
+}
+function askValue(title, value, ok = 'Save') {
+  return new Promise(res => {
+    modal(`<p><b>${title}</b></p><input id="mtext" autocomplete="off">
+      <div class="row"><button class="ghost" id="mno">Cancel</button><button id="myes">${ok}</button></div>`);
+    $('#mtext').value = value; $('#mtext').focus();
+    $('#mno').onclick = () => { closeModal(); res(null); };
+    $('#myes').onclick = () => { const v = $('#mtext').value.trim(); closeModal(); res(v || null); };
+  });
+}
+// Pick where the expenses of a deleted category / subcategory go
+function askMove(msg, options) {
+  return new Promise(res => {
+    modal(`<p>${msg}</p><label>Move them to<select id="mmove">${options.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label>
+      <div class="row"><button class="ghost" id="mno">Cancel</button><button class="danger" id="myes">Move &amp; delete</button></div>`);
+    $('#mno').onclick = () => { closeModal(); res(null); };
+    $('#myes').onclick = () => { const v = $('#mmove').value; closeModal(); res(v); };
+  });
+}
+async function renameCat(c) {
+  const to = await askValue(`Rename "${esc(c)}"`, c); if (!to || to === c) return;
+  if (cats().some(x => x !== c && norm(x) === norm(to)) || isPresetCat(to)) return alert(`There is already a category called "${to}".`);
+  const n = usedBy(c);
+  if (!await confirmBox(`Rename "${esc(c)}" to "${esc(to)}"?${n ? ` Its ${plural(n, 'expense')} move with it.` : ''}`)) return;
+  DB.writeMany([...S.categories.filter(x => x.category === c).map(x => ['categories', x.id, { category: to }]),
+    ...S.expenses.filter(x => x.category === c).map(x => ['expenses', x.id, { category: to }])]);
+  S.categories.forEach(x => { if (x.category === c) x.category = to; }); openCat(to);
+}
+async function deleteCat(c) {
+  const n = usedBy(c);
+  let to = null;
+  if (n) {
+    to = await askMove(`<b>Delete "${esc(c)}"?</b><br>It has ${plural(n, 'expense')}.`, cats().filter(x => x !== c).map(x => [x, x]));
+    if (!to) return;
+  } else if (!await confirmBox(`Delete the category "${esc(c)}"?`, 'Delete', true)) return;
+  DB.writeMany([...S.categories.filter(x => x.category === c).map(x => ['categories', x.id, { deleted: true }]),
+    ...(to ? S.expenses.filter(x => x.category === c).map(x => ['expenses', x.id, { category: to }]) : [])]);
+  S.categories = S.categories.filter(x => x.category !== c); showCatList(); refresh();
+}
+async function renameSub(c, s) {
+  const to = await askValue(`Rename "${esc(s)}"`, s); if (!to || to === s) return;
+  if ([...presetSubs(c), ...ownSubs(c)].some(x => x !== s && norm(x) === norm(to))) return alert(`"${to}" is already there.`);
+  const n = usedBy(c, s);
+  if (!await confirmBox(`Rename "${esc(s)}" to "${esc(to)}"?${n ? ` ${plural(n, 'expense')} change with it.` : ''}`)) return;
+  DB.writeMany([...S.categories.filter(x => x.category === c && x.subcategory === s).map(x => ['categories', x.id, { subcategory: to }]),
+    ...S.expenses.filter(x => x.category === c && x.subcategory === s).map(x => ['expenses', x.id, { subcategory: to }])]);
+  S.categories.forEach(x => { if (x.category === c && x.subcategory === s) x.subcategory = to; }); renderCatSubs();
+}
+async function deleteSub(c, s) {
+  const n = usedBy(c, s);
+  let to = null;
+  if (n) {
+    to = await askMove(`<b>Delete "${esc(s)}"?</b><br>${plural(n, 'expense')} use it.`,
+      [['', 'No subcategory'], ...[...presetSubs(c), ...ownSubs(c)].filter(x => x !== s).map(x => [x, x])]);
+    if (to === null) return;
+  } else if (!await confirmBox(`Delete the subcategory "${esc(s)}"?`, 'Delete', true)) return;
+  DB.writeMany([...S.categories.filter(x => x.category === c && x.subcategory === s).map(x => ['categories', x.id, { deleted: true }]),
+    ...(n ? S.expenses.filter(x => x.category === c && x.subcategory === s).map(x => ['expenses', x.id, { subcategory: to }]) : [])]);
+  S.categories = S.categories.filter(x => !(x.category === c && x.subcategory === s)); renderCatSubs();
+}
+$('#fc').onsubmit = e => {
+  e.preventDefault(); const name = e.target.category.value.trim(); if (!name) return;
+  if (cats().some(x => norm(x) === norm(name)) || isPresetCat(name)) return alert(`There is already a category called "${name}".`);
+  DB.put('categories', slug(name), { category: name, subcategory: '' });
+  S.categories.push({ category: name, subcategory: '' }); e.target.reset(); refresh();
 };
 
 // ---------- Units & display page ----------
