@@ -981,23 +981,35 @@ function distKm(a, b, c, d) {
   const r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(x));
 }
+// Several public Overpass servers: if one is busy or blocked, the next one is tried
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 async function nearbyStations(lat, lon) {
-  const q = `[out:json][timeout:20];nwr["amenity"="fuel"](around:10000,${lat.toFixed(5)},${lon.toFixed(5)});out center tags 80;`;
-  for (const u of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
-    try {
-      const r = await fetch(u, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (!r.ok) continue;
-      const seen = new Set();
-      return ((await r.json()).elements || []).map(el => {
-        const t = el.tags || {}, la = el.lat ?? (el.center || {}).lat, lo = el.lon ?? (el.center || {}).lon;
-        const brand = (t.brand || t.operator || '').trim(), name = (t.name || '').trim();
-        const label = (brand && name ? (norm(name).includes(norm(brand)) ? name : `${brand} ${name}`) : brand || name || 'Fuel station').slice(0, 60);
-        const street = t['addr:street'] ? t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '') : '';
-        return { label, addr: [street, t['addr:city']].filter(Boolean).join(', '), d: la == null ? 99 : distKm(lat, lon, la, lo) };
-      }).sort((a, b) => a.d - b.d).filter(s => { const k = norm(s.label) + Math.round(s.d * 10); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15);
-    } catch (e) {}
+  const errs = [];
+  for (const radius of [10000, 30000]) {
+    const q = `[out:json][timeout:25];nwr["amenity"="fuel"](around:${radius},${lat.toFixed(5)},${lon.toFixed(5)});out center 60;`;
+    let elements = null;
+    for (const u of OVERPASS) {
+      try {
+        const r = await fetch(u + '?data=' + encodeURIComponent(q));
+        if (!r.ok) { errs.push(new URL(u).hostname + ': HTTP ' + r.status); continue; }
+        const j = await r.json();
+        if (!(j.elements || []).length && j.remark) { errs.push(new URL(u).hostname + ': ' + String(j.remark).slice(0, 80)); continue; }
+        elements = j.elements || []; break;
+      } catch (e) { errs.push(new URL(u).hostname + ': ' + (e.message || 'network error')); }
+    }
+    if (!elements) return { err: errs.join('; ') };
+    if (!elements.length) continue;   // nothing within 10 km: look further out
+    const seen = new Set();
+    return { radius, list: elements.map(el => {
+      const t = el.tags || {}, la = el.lat ?? (el.center || {}).lat, lo = el.lon ?? (el.center || {}).lon;
+      const brand = (t.brand || t.operator || '').trim(), name = (t.name || '').trim();
+      const label = (brand && name ? (norm(name).includes(norm(brand)) ? name : `${brand} ${name}`) : brand || name || 'Fuel station').slice(0, 60);
+      const street = t['addr:street'] ? t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '') : '';
+      return { label, addr: [street, t['addr:city']].filter(Boolean).join(', '), d: la == null ? 99 : distKm(lat, lon, la, lo) };
+    }).sort((a, b) => a.d - b.d).filter(s => { const k = norm(s.label) + Math.round(s.d * 10); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15) };
   }
-  return null;
+  return { list: [] };
 }
 const nearTxt = km => mi() ? (km / MI).toFixed(1) + ' mi' : km < 1 ? Math.round(km * 100) * 10 + ' m' : km.toFixed(1) + ' km';
 $('#nearby').onclick = async () => {
@@ -1007,16 +1019,16 @@ $('#nearby').onclick = async () => {
   modal('<p>📍 Finding fuel stations near you…</p><button class="ghost" id="mclose">Cancel</button>');
   $('#mclose').onclick = () => { cancelled = true; closeModal(); };
   let pos;
-  try { pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 15000, maximumAge: 300000 })); }
+  try { pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 20000, maximumAge: 300000 })); }
   catch (e) {
-    if (!cancelled) { closeModal(); alert(e.code === 1 ? 'Location is blocked for this app. Allow location in your browser settings, or type the station name.' : 'Couldn\'t get your location. Type the station name instead.'); }
+    if (!cancelled) { closeModal(); alert(e.code === 1 ? 'Location is blocked for this app. Allow location in your browser settings, or type the station name.' : `Couldn't get your location (${e.message || 'code ' + e.code}). Type the station name instead.`); }
     return;
   }
   if (cancelled) return;
-  const list = await nearbyStations(pos.coords.latitude, pos.coords.longitude);
+  const res = await nearbyStations(pos.coords.latitude, pos.coords.longitude), list = res.list;
   if (cancelled) return;
-  if (!list) { closeModal(); return alert('Couldn\'t reach the station list right now. Type the station name instead.'); }
-  if (!list.length) { closeModal(); return alert('No fuel stations found within 10 km. Type the station name instead.'); }
+  if (!list) { closeModal(); return alert(`Couldn't reach the station list right now. Type the station name instead.\n\n(${res.err})`); }
+  if (!list.length) { closeModal(); return alert('No fuel stations found within 30 km. Type the station name instead.'); }
   modal(`<h3 style="margin-top:0">📍 Nearby fuel stations</h3><div class="stlist">${list.map((s, i) =>
     `<button type="button" class="sitem" data-st="${i}"><span class="tx"><b>${esc(s.label)}</b><small>${esc([nearTxt(s.d), s.addr].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>
     <button class="ghost" id="mclose">Cancel</button><p class="hint" style="margin-top:8px">Station data © OpenStreetMap contributors</p>`);
