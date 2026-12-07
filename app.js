@@ -202,20 +202,22 @@ function show(id, sub = '') {
 function openSub(name) {
   $('#smenu').hidden = !!name;
   document.querySelectorAll('.spage').forEach(p => p.hidden = p.id !== 'sp-' + name);
-  if (name === 'garage' && !S.vehicles.length) $('#addveh').open = true;
+  if (name === 'garage') { showVehList(); if (!S.vehicles.length) openVehAdd(); }
   if (name === 'categories') showCatList();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => openSub(b.dataset.sp));
 document.querySelectorAll('.spage .back').forEach(b => b.onclick = () => openSub(''));
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => { show(b.dataset.s); if (b.dataset.s === 'explore') openExplore(); });
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { show(b.dataset.s); if (b.dataset.s === 'explore') openExplore(); if (b.dataset.s === 'add') prefetchNearby(); });
 $('#veh').onchange = e => { current = e.target.value; localStorage.setItem('veh', current); refresh(); };
 
 const icon = t => (DB.VEHICLE_TYPES[t] || DB.VEHICLE_TYPES.other).split(' ')[0];
 const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? icon(v.type) + ' ' + v.name : '?'; };
 const inView = x => current === 'all' || x.vehicleId === current;
-const startOf = vid => +(S.vehicles.find(v => v.id === vid) || {}).startKm || 0;   // odometer when the owner got it
-const kmOf = vid => Math.max(startOf(vid), ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
+const vOf = vid => S.vehicles.find(v => v.id === vid) || {};
+const startOf = vid => +vOf(vid).startKm || 0;   // odometer when the owner got it
+const trackOf = vid => +vOf(vid).trackKm || 0;   // odometer when tracking started: distance and cost per km count from here
+const kmOf = vid => Math.max(startOf(vid), trackOf(vid), ...S.expenses.filter(e => e.vehicleId === vid).map(e => +e.odometer || 0));
 
 // ---------- Vehicle model list (models.json from Wikidata) ----------
 // Motorcycles and scooters search models.json; cars and trucks search cars.json; bicycles and other get no list. Each file loads once, on first use.
@@ -557,11 +559,11 @@ function refresh() {
   $('#lblOdo').textContent = `Odometer (${dU()})`;
   $('#lblLit').textContent = galF() === 1 ? 'Liters' : 'Gallons ' + vU().slice(4);
   $('#lblPpl').textContent = galF() === 1 ? 'Price per liter' : 'Price per gallon';
-  document.querySelectorAll('.lblStart').forEach(l => l.textContent = `Odometer when you got it (${dU()})`);
+  document.querySelectorAll('.lblStart').forEach(l => l.textContent = `Odometer (${dU()})`);
   $('#fr').everyKm.placeholder = 'Every ' + dU(); $('#fr').lastKm.placeholder = 'at ' + dU();
-  // Distance: covered since logging started (from the starting odometer, else the first logged reading)
+  // Distance: covered since tracking started (its odometer if set, else the first logged reading)
   const covered = vid => { const k = S.expenses.filter(e => e.vehicleId === vid && +e.odometer).map(e => +e.odometer);
-    const base = startOf(vid) || (k.length ? Math.min(...k) : 0); return Math.max(0, kmOf(vid) - base); };
+    const base = trackOf(vid) || (k.length ? Math.min(...k) : 0); return Math.max(0, kmOf(vid) - base); };
   if (current === 'all') {
     const tot = S.vehicles.reduce((s, v) => s + covered(v.id), 0);
     $('#odo').textContent = tot ? dTxt(tot) : '–'; $('#odoNow').textContent = S.vehicles.length > 1 ? 'all vehicles' : '';
@@ -573,7 +575,7 @@ function refresh() {
   else {
     const before = from ? allEx.filter(e => e.date < from && +e.odometer) : [];
     const kms = ex.map(e => +e.odometer).filter(Boolean), odo = kms.length ? Math.max(...kms) : 0;
-    const owned = startOf(current);
+    const owned = trackOf(current);
     const min = before.length ? Math.max(...before.map(e => +e.odometer)) : (kms.length ? Math.min(...kms, ...(owned ? [owned] : [])) : 0);
     const fuelCost = sumOf(ex.filter(e => e.category === 'Fuel'));
     $('#perkm').textContent = odo > min && fuelCost ? money(fuelCost / toD(odo - min), 2) : '–';
@@ -637,33 +639,12 @@ function refresh() {
     if (await confirmBox('Delete this reminder?', 'Delete', true)) DB.remove('reminders', b.dataset.rdel);
   });
 
-  $('#glist').innerHTML = S.vehicles.map(v => `<details class="item"><summary>${esc(icon(v.type) + ' ' + v.name)}${v.model ? ' <small>· ' + esc(vModelText(v)) + (v.year ? ' ' + v.year : '') + '</small>' : ''}</summary>
-    <form data-veh="${v.id}"><input name="name" value="${esc(v.name)}" required><select name="type">${typeOpts(v.type)}</select>
-    <label>Make & model<input name="modelSearch" placeholder="Type to search" autocomplete="off"></label><div class="mlist"></div>
-    <label>Year<input type="number" name="year" inputmode="numeric" value="${v.year || ''}" placeholder="optional"></label>
-    <label>Odometer when you got it (${dU()})<input type="number" name="startKm" inputmode="numeric" value="${v.startKm ? Math.round(toD(v.startKm)) : ''}" placeholder="optional"></label><button>Save changes</button></form>
-    <button class="danger" data-vdel="${v.id}">Delete vehicle</button></details>`).join('') || '<small>No vehicles yet.</small>';
-  document.querySelectorAll('[data-veh]').forEach(f => {
-    const v = S.vehicles.find(x => x.id === f.dataset.veh);
-    modelPicker(f, v.model ? { ...v.model, text: vModelText(v) } : null);
-    f.onsubmit = async e => {
-      e.preventDefault(); const name = f.name.value.trim(), type = f.type.value, year = +f.year.value || null, startKm = fromD(f.startKm.value);
-      const m = f.getModel(), model = m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null;
-      const oldTxt = vModelText(v), newTxt = m ? m.text : '';
-      const changes = [name !== v.name || type !== v.type ? `name "${esc(v.name)}" → "${esc(icon(type) + ' ' + name)}"` : '',
-        newTxt !== oldTxt ? `model "${esc(oldTxt || 'none')}" → "${esc(newTxt || 'none')}"` : '',
-        year !== (v.year || null) ? `year ${v.year || 'none'} → ${year || 'none'}` : '',
-        startKm !== (v.startKm || null) ? `starting odometer ${v.startKm ? dTxt(v.startKm) : 'none'} → ${startKm ? dTxt(startKm) : 'none'}` : ''].filter(Boolean);
-      if (!changes.length) return;
-      if (await confirmBox('Change ' + changes.join('<br>') + '?')) { DB.edit('vehicles', v.id, { name, type, model, year, startKm }); setTimeout(shareCustomModels, 1500); }
-    };
-  });
-  document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
-    const v = S.vehicles.find(x => x.id === b.dataset.vdel);
-    if (await typedConfirm(v.name)) DB.writeMany([['vehicles', v.id, { deleted: true }],
-      ...S.expenses.filter(x => x.vehicleId === v.id).map(x => ['expenses', x.id, { deleted: true }]),
-      ...S.reminders.filter(r => r.vehicleId === v.id).map(r => ['reminders', r.id, { deleted: true }])]);
-  });
+  // Garage: one row per vehicle (type icon + name); tap for its details
+  $('#glist').innerHTML = S.vehicles.map(v => `<button type="button" class="sitem" data-vopen="${v.id}"><span class="vic">${icon(v.type)}</span>
+    <span class="tx"><b>${esc(v.name)}</b>${v.model ? `<small>${esc(vModelText(v) + (v.year ? ' ' + v.year : ''))}</small>` : ''}</span></button>`).join('')
+    || '<p class="hint">No vehicles yet.</p>';
+  document.querySelectorAll('[data-vopen]').forEach(b => b.onclick = () => openVeh(b.dataset.vopen));
+  if (vehOpen && !S.vehicles.some(v => v.id === vehOpen)) showVehList();
   const anyShare = feature('sharedStats') || feature('tires') || feature('repairs');
   $('#shareBox').hidden = !anyShare; $('#shareStats').checked = sharing();
   $('#navExplore').hidden = !(feature('explore') && anyShare);
@@ -839,6 +820,7 @@ function onCategory() {
   if ($('#subwrap').hidden) sel.value = '';
   showSubHint();
   $('#nearby').hidden = !isFuel;
+  if (isFuel && !$('#add').hidden) prefetchNearby();
   $('#shops').innerHTML = S.shops.filter(s => (s.type === 'station') === isFuel).map(s => `<option>${esc(s.name)}</option>`).join('');
 }
 function askText(title, placeholder) {
@@ -964,16 +946,91 @@ $('#fr').onsubmit = e => {
 $('#fv').onsubmit = async e => {
   e.preventDefault(); const x = Object.fromEntries(new FormData(e.target));
   const m = e.target.getModel();
-  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null, startKm: fromD(x.startKm),
-    model: m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null });
+  const startKm = fromD(x.startKm), trackKm = fromD(x.trackKm);
+  if (startKm && trackKm && trackKm < startKm) return alert('Tracking can\'t start at a lower odometer than when you got it.');
+  const r = await DB.add('vehicles', { name: x.name.trim(), type: x.type, year: +x.year || null, startKm, boughtDate: x.boughtDate || null,
+    trackKm, trackDate: x.trackDate || null, model: m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null });
   if (S.vehicles.length === 0) { current = r.id; localStorage.setItem('veh', current); }
   e.target.reset(); $('#vtype').innerHTML = typeOpts('motorcycle'); setTimeout(shareCustomModels, 1500); modelPicker(e.target);
+  closeVehAdd();
 };
 $('#fe').onsubmit = async e => {
   e.preventDefault(); const email = e.target.email.value.trim(), old = S.settings.reminderEmail || '';
   if (email === old) return;
   if (await confirmBox(`Change reminder email from "${esc(old || 'none')}" to "${esc(email)}"?`)) DB.saveSettings({ reminderEmail: email });
   else e.target.email.value = old;
+};
+
+// ---------- Garage: vehicle details, add-vehicle pop-up ----------
+let vehOpen = null;
+const niceDate = d => d ? new Date(d + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+function showVehList() {
+  vehOpen = null; $('#vehDetail').hidden = true; $('#vehList').hidden = false; $('#sp-garage > .back').hidden = false;
+}
+function openVehAdd() { $('#vadd').hidden = false; $('#fv').name.focus(); }
+function closeVehAdd() { $('#vadd').hidden = true; }
+$('#vaddBtn').onclick = openVehAdd;
+$('#vaddCancel').onclick = closeVehAdd;
+$('#vadd').onclick = e => { if (e.target === $('#vadd')) closeVehAdd(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#vadd').hidden) closeVehAdd(); });
+function openVeh(id) {
+  const v = S.vehicles.find(x => x.id === id); if (!v) return;
+  vehOpen = id; $('#vehList').hidden = true; $('#sp-garage > .back').hidden = true;
+  const d = $('#vehDetail'), odo = k => k ? Math.round(toD(k)) : '';
+  const info = [v.startKm || v.boughtDate ? 'Got it' + (v.startKm ? ' at ' + dTxt(v.startKm) : '') + (v.boughtDate ? ' on ' + niceDate(v.boughtDate) : '') : '',
+    v.trackKm || v.trackDate ? 'tracking since' + (v.trackKm ? ' ' + dTxt(v.trackKm) : '') + (v.trackDate ? ' (' + niceDate(v.trackDate) + ')' : '') : ''].filter(Boolean).join(' · ');
+  d.hidden = false;
+  d.innerHTML = `<button type="button" class="back" id="vback">‹ Garage</button>
+    <h3 class="vhead"><span class="vic">${icon(v.type)}</span><span>${esc(v.name)}</span></h3>
+    ${info ? `<p class="hint">${esc(info)}</p>` : ''}
+    <form id="fve"><label>Name<input name="name" value="${esc(v.name)}" required></label><label>Type<select name="type">${typeOpts(v.type)}</select></label>
+      <label>Make & model<input name="modelSearch" placeholder="Type to search" autocomplete="off"></label><div class="mlist"></div>
+      <label>Year<input type="number" name="year" inputmode="numeric" value="${v.year || ''}" placeholder="optional"></label>
+      <h4>When you got it</h4>
+      <div class="row"><label>Odometer (${dU()})<input type="number" name="startKm" inputmode="numeric" value="${odo(v.startKm)}"></label>
+        <label>Date<input type="date" name="boughtDate" value="${esc(v.boughtDate || '')}"></label></div>
+      <h4>Tracking started</h4>
+      <div class="row"><label>Odometer (${dU()})<input type="number" name="trackKm" inputmode="numeric" value="${odo(v.trackKm)}"></label>
+        <label>Date<input type="date" name="trackDate" value="${esc(v.trackDate || '')}"></label></div>
+      <p class="hint">Distance and cost per km count from when tracking started. Leave it empty to count from your first entry.</p>
+      <button>Save changes</button></form>
+    <button class="danger" id="vdel" style="margin-top:24px">Delete vehicle</button>`;
+  $('#vback').onclick = showVehList;
+  const f = $('#fve');
+  modelPicker(f, v.model ? { ...v.model, text: vModelText(v) } : null);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const nv = { name: f.name.value.trim(), type: f.type.value, year: +f.year.value || null, startKm: fromD(f.startKm.value),
+      boughtDate: f.boughtDate.value || null, trackKm: fromD(f.trackKm.value), trackDate: f.trackDate.value || null };
+    if (nv.startKm && nv.trackKm && nv.trackKm < nv.startKm) return alert('Tracking can\'t start at a lower odometer than when you got it.');
+    const m = f.getModel(), model = m ? { id: m.id, brand: m.brand, model: m.model, custom: !!m.custom } : null;
+    const labels = { name: 'name', type: 'type', year: 'year', startKm: 'odometer when you got it', boughtDate: 'date you got it',
+      trackKm: 'odometer when tracking started', trackDate: 'date tracking started' };
+    const show = (k, x) => x == null || x === '' ? 'none' : /Km$/.test(k) ? dTxt(x) : k === 'type' ? DB.VEHICLE_TYPES[x] : /Date$/.test(k) ? niceDate(x) : x;
+    const changes = Object.keys(labels).filter(k => (nv[k] ?? null) !== (v[k] ?? null)).map(k => `${labels[k]}: ${esc(show(k, v[k]))} → ${esc(show(k, nv[k]))}`);
+    const oldTxt = vModelText(v), newTxt = m ? m.text : '';
+    if (newTxt !== oldTxt) changes.push(`model: ${esc(oldTxt || 'none')} → ${esc(newTxt || 'none')}`);
+    if (!changes.length) return;
+    if (await confirmBox('Save these changes?<br><small>' + changes.join('<br>') + '</small>')) {
+      DB.edit('vehicles', v.id, { ...nv, model }); Object.assign(v, nv, { model }); setTimeout(shareCustomModels, 1500); openVeh(v.id);
+    }
+  };
+  $('#vdel').onclick = async () => {
+    if (!await typedConfirm(v.name)) return;
+    DB.writeMany([['vehicles', v.id, { deleted: true }],
+      ...S.expenses.filter(x => x.vehicleId === v.id).map(x => ['expenses', x.id, { deleted: true }]),
+      ...S.reminders.filter(r => r.vehicleId === v.id).map(r => ['reminders', r.id, { deleted: true }])]);
+    showVehList();
+  };
+  window.scrollTo(0, 0);
+}
+
+// ---------- Share the app ----------
+$('#shareApp').onclick = async () => {
+  const url = location.origin + location.pathname.replace(/[^/]*$/, ''), text = 'I track my vehicle costs with SM Bike Expenses. Free, works offline:';
+  if (navigator.share) { try { await navigator.share({ title: 'SM Bike Expenses', text, url }); } catch (e) {} return; }
+  try { await navigator.clipboard.writeText(text + ' ' + url); alert('Link copied. Paste it into a message to share the app.'); }
+  catch (e) { alert('Share this link: ' + url); }
 };
 
 // ---------- Nearby fuel stations from OpenStreetMap (needs internet and location) ----------
@@ -984,50 +1041,89 @@ function distKm(a, b, c, d) {
 // Several public Overpass servers: if one is busy or blocked, the next one is tried
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-async function nearbyStations(lat, lon) {
-  const errs = [];
-  for (const radius of [10000, 30000]) {
-    const q = `[out:json][timeout:25];nwr["amenity"="fuel"](around:${radius},${lat.toFixed(5)},${lon.toFixed(5)});out center 60;`;
-    let elements = null;
-    for (const u of OVERPASS) {
-      try {
-        const r = await fetch(u + '?data=' + encodeURIComponent(q));
-        if (!r.ok) { errs.push(new URL(u).hostname + ': HTTP ' + r.status); continue; }
+// Ask the servers one after another, 1.5 s apart (or straight away if one fails); the first good answer wins
+function overpass(q) {
+  const ctrl = new AbortController(), errs = [];
+  let done = false, left = OVERPASS.length, next = 0;
+  return new Promise(resolve => {
+    const fail = (u, msg) => { errs.push(new URL(u).hostname + ': ' + msg); if (--left === 0 && !done) resolve({ err: errs.join('; ') }); else start(); };
+    const start = () => {
+      if (done || next >= OVERPASS.length) return;
+      const u = OVERPASS[next++]; setTimeout(start, 1500);
+      fetch(u + '?data=' + encodeURIComponent(q), { signal: ctrl.signal }).then(async r => {
+        if (!r.ok) return fail(u, 'HTTP ' + r.status);
         const j = await r.json();
-        if (!(j.elements || []).length && j.remark) { errs.push(new URL(u).hostname + ': ' + String(j.remark).slice(0, 80)); continue; }
-        elements = j.elements || []; break;
-      } catch (e) { errs.push(new URL(u).hostname + ': ' + (e.message || 'network error')); }
-    }
-    if (!elements) return { err: errs.join('; ') };
-    if (!elements.length) continue;   // nothing within 10 km: look further out
-    const seen = new Set();
-    return { radius, list: elements.map(el => {
-      const t = el.tags || {}, la = el.lat ?? (el.center || {}).lat, lo = el.lon ?? (el.center || {}).lon;
-      const brand = (t.brand || t.operator || '').trim(), name = (t.name || '').trim();
-      const label = (brand && name ? (norm(name).includes(norm(brand)) ? name : `${brand} ${name}`) : brand || name || 'Fuel station').slice(0, 60);
-      const street = t['addr:street'] ? t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '') : '';
-      return { label, addr: [street, t['addr:city']].filter(Boolean).join(', '), d: la == null ? 99 : distKm(lat, lon, la, lo) };
-    }).sort((a, b) => a.d - b.d).filter(s => { const k = norm(s.label) + Math.round(s.d * 10); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15) };
-  }
-  return { list: [] };
+        if (!(j.elements || []).length && j.remark) return fail(u, String(j.remark).slice(0, 80));
+        if (!done) { done = true; ctrl.abort(); resolve({ elements: j.elements || [] }); }
+      }).catch(e => { if (!done) fail(u, e.message || 'network error'); });
+    };
+    start();
+  });
+}
+// Stations within 30 km are downloaded once and kept on the phone; searches nearby (within 15 km, 30 days) use that list
+const ST_KEY = 'stations:v2';
+const stationCache = () => { try { return JSON.parse(localStorage.getItem(ST_KEY)); } catch (e) { return null; } };
+const cacheFits = (c, lat, lon) => !!c && Date.now() - c.t < 30 * 864e5 && distKm(lat, lon, c.lat, c.lon) < 15;
+async function fetchStations(lat, lon) {
+  const r = await overpass(`[out:json][timeout:25];nwr["amenity"="fuel"](around:30000,${lat.toFixed(4)},${lon.toFixed(4)});out center 500;`);
+  if (r.err) return r;
+  const list = r.elements.map(el => {
+    const t = el.tags || {}, la = el.lat ?? (el.center || {}).lat, lo = el.lon ?? (el.center || {}).lon;
+    const brand = (t.brand || t.operator || '').trim(), name = (t.name || '').trim();
+    const label = (brand && name ? (norm(name).includes(norm(brand)) ? name : `${brand} ${name}`) : brand || name || 'Fuel station').slice(0, 60);
+    const street = t['addr:street'] ? t['addr:street'] + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '') : '';
+    return { label, addr: [street, t['addr:city']].filter(Boolean).join(', '), la, lo };
+  }).filter(s => s.la != null);
+  const c = { lat, lon, t: Date.now(), list };
+  try { localStorage.setItem(ST_KEY, JSON.stringify(c)); } catch (e) {}
+  return { cache: c };
+}
+function nearFrom(c, lat, lon) {
+  const seen = new Set();
+  return c.list.map(s => ({ ...s, d: distKm(lat, lon, s.la, s.lo) })).filter(s => s.d <= 30).sort((a, b) => a.d - b.d)
+    .filter(s => { const k = norm(s.label) + Math.round(s.d * 10); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15);
+}
+let lastPos = null, prefetching = null, lastPrefetch = 0;
+function getPos(maxAge) {
+  if (lastPos && Date.now() - lastPos.t < maxAge) return Promise.resolve(lastPos);
+  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(p => {
+    lastPos = { lat: p.coords.latitude, lon: p.coords.longitude, t: Date.now() }; res(lastPos);
+  }, rej, { timeout: 20000, maximumAge: 120000 }));
+}
+// On a fuel entry, quietly get the location (and the station list if needed) ahead of time,
+// but only if location is already allowed, so no permission pop-up appears by surprise
+async function prefetchNearby() {
+  if ($('#f').category.value !== 'Fuel' || !navigator.geolocation || !navigator.permissions || prefetching || Date.now() - lastPrefetch < 120000) return;
+  try { if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return; } catch (e) { return; }
+  lastPrefetch = Date.now();
+  prefetching = (async () => {
+    const p = await getPos(120000);
+    if (navigator.onLine && !cacheFits(stationCache(), p.lat, p.lon)) await fetchStations(p.lat, p.lon);
+  })().catch(() => {}).finally(() => { prefetching = null; });
 }
 const nearTxt = km => mi() ? (km / MI).toFixed(1) + ' mi' : km < 1 ? Math.round(km * 100) * 10 + ' m' : km.toFixed(1) + ' km';
 $('#nearby').onclick = async () => {
-  if (!navigator.onLine) return alert('Nearby needs internet. Type the station name instead.');
   if (!navigator.geolocation) return alert('This browser can\'t share your location. Type the station name instead.');
   let cancelled = false;
   modal('<p>📍 Finding fuel stations near you…</p><button class="ghost" id="mclose">Cancel</button>');
   $('#mclose').onclick = () => { cancelled = true; closeModal(); };
   let pos;
-  try { pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 20000, maximumAge: 300000 })); }
+  try { pos = await getPos(120000); }
   catch (e) {
     if (!cancelled) { closeModal(); alert(e.code === 1 ? 'Location is blocked for this app. Allow location in your browser settings, or type the station name.' : `Couldn't get your location (${e.message || 'code ' + e.code}). Type the station name instead.`); }
     return;
   }
+  if (prefetching) await prefetching;   // a lookup started in the background may be about to finish
   if (cancelled) return;
-  const res = await nearbyStations(pos.coords.latitude, pos.coords.longitude), list = res.list;
-  if (cancelled) return;
-  if (!list) { closeModal(); return alert(`Couldn't reach the station list right now. Type the station name instead.\n\n(${res.err})`); }
+  let c = stationCache();
+  if (!cacheFits(c, pos.lat, pos.lon)) {
+    if (!navigator.onLine) { closeModal(); return alert('Nearby needs internet in a new area. Type the station name instead.'); }
+    const r = await fetchStations(pos.lat, pos.lon);
+    if (cancelled) return;
+    if (r.err) { closeModal(); return alert(`Couldn't reach the station list right now. Type the station name instead.\n\n(${r.err})`); }
+    c = r.cache;
+  }
+  const list = nearFrom(c, pos.lat, pos.lon);
   if (!list.length) { closeModal(); return alert('No fuel stations found within 30 km. Type the station name instead.'); }
   modal(`<h3 style="margin-top:0">📍 Nearby fuel stations</h3><div class="stlist">${list.map((s, i) =>
     `<button type="button" class="sitem" data-st="${i}"><span class="tx"><b>${esc(s.label)}</b><small>${esc([nearTxt(s.d), s.addr].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>

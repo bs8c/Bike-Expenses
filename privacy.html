@@ -62,8 +62,10 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #2a2a2a;vertical-a
   <li><b>GitHub Pages</b> hosts the app's files. Like any website, it may log your IP address when the app loads.</li>
   <li><b>Free currency rate service</b> (fawazahmed0 currency API via jsDelivr / Cloudflare): when you log an expense in another currency,
     the app asks it for that day's rate. Only the currency and date are sent.</li>
-  <li><b>OpenStreetMap (Overpass API)</b>: only when you tap <b>Nearby</b> on a fuel entry, your phone's current location
-    is sent to find the fuel stations around you. The app doesn't save your location; only the station you pick is saved with the expense.</li>
+  <li><b>OpenStreetMap (Overpass API)</b>: to find fuel stations around you, your phone's approximate location is sent when you tap
+    <b>Nearby</b>, or, if you already allowed location for the app, when you start a fuel entry so the list is ready. The stations found
+    (public map data) are kept on your phone to make later searches instant; your location isn't saved or shared with anyone else.
+    Only the station you pick is saved with the expense.</li>
   <li><b>Vehicle model lists</b> come from Wikidata and are downloaded as files; nothing about you is sent there.</li>
 </ul>
 <p>No analytics, advertising or tracking tools are used, and your data is never sold.</p>
