@@ -45,7 +45,12 @@ button{color:#fff}button.ghost,.chip,nav button{color:var(--text)}nav button{col
 .sheet>div{background:var(--card);border-radius:12px;padding:16px;max-width:440px;width:100%;margin:auto}
 .vic{flex:none;width:44px;height:44px;border-radius:12px;background:var(--chip);display:flex;align-items:center;justify-content:center;font-size:26px}
 .vhead{display:flex;align-items:center;gap:12px}
-.back{width:auto;background:none;color:#e8590c;padding:4px 0;margin:0;font-weight:600}h4{margin:18px 0 4px}
+/* Back bar on Settings pages: full width, pinned under the top bar */
+.back{position:sticky;top:var(--hdr,64px);z-index:1;display:block;width:calc(100% + 32px);margin:-12px -16px 10px;padding:13px 16px;
+  background:var(--bg);color:#e8590c;font-size:17px;font-weight:600;text-align:left;border-radius:0;border-bottom:1px solid var(--line2)}
+.back:active{background:var(--card2)}h4{margin:18px 0 4px}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 18px;border-radius:20px;
+  font-size:14px;z-index:20;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}#toast.on{opacity:1}
 [hidden]{display:none!important}
 .period{margin:0 0 10px}
 .mlist{background:var(--card2);border-radius:8px;margin-top:4px;max-height:300px;overflow:auto}
@@ -111,6 +116,8 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
   .hhead span:last-child{text-align:right}
   #f,#fr,#settings,#explore{max-width:640px}
   #modal>div{max-width:460px}
+  .back{width:calc(100% + 64px);margin:-24px -32px 12px;padding:14px 32px}
+  #toast{bottom:32px}
 }
 </style>
 </head>
@@ -213,7 +220,8 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
   <div class="spage" id="sp-categories" hidden>
     <button type="button" class="back">‹ Settings</button>
     <div id="catList"><h3>Categories</h3>
-      <p class="hint">Preset categories (🔒) drive the fuel, tire and repair numbers, so they can't be renamed or deleted. Categories you add can.</p>
+      <p class="hint">Preset categories (🔒) drive the fuel, tire and repair numbers, so they can't be renamed or deleted. Categories you add can.
+        Categories that use the note instead of subcategories (Fuel, Maintenance, Tires, Riding Gear, Tools, Other) aren't listed here.</p>
       <div id="clist"></div>
       <h4>Add a category</h4>
       <form id="fc" class="row addrow"><input name="category" placeholder="e.g. Tolls" required autocomplete="off"><button>Add</button></form>
@@ -284,6 +292,7 @@ a{color:#4dabf7}p.hint{color:var(--muted);font-size:13px;margin:-2px 0 8px}
     <div class="row"><button type="button" class="ghost" id="vaddCancel">Cancel</button><button>Add vehicle</button></div></form>
 </div></div>
 <div id="modal" hidden><div id="mbox"></div></div>
+<div id="toast"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -209,7 +209,10 @@ function openSub(name) {
 document.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => openSub(b.dataset.sp));
 document.querySelectorAll('.spage .back').forEach(b => b.onclick = () => openSub(''));
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { show(b.dataset.s); if (b.dataset.s === 'explore') openExplore(); if (b.dataset.s === 'add') prefetchNearby(); });
-$('#veh').onchange = e => { current = e.target.value; localStorage.setItem('veh', current); refresh(); };
+$('#veh').onchange = e => {
+  current = e.target.value; localStorage.setItem('veh', current); refresh();
+  if (vehOpen) { if (current === 'all') showVehList(); else openVeh(current); }   // Garage follows the picker
+};
 
 const icon = t => (DB.VEHICLE_TYPES[t] || DB.VEHICLE_TYPES.other).split(' ')[0];
 const vName = id => { const v = S.vehicles.find(x => x.id === id); return v ? icon(v.type) + ' ' + v.name : '?'; };
@@ -976,6 +979,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#vadd'
 function openVeh(id) {
   const v = S.vehicles.find(x => x.id === id); if (!v) return;
   vehOpen = id; $('#vehList').hidden = true; $('#sp-garage > .back').hidden = true;
+  if (current !== id) { current = id; localStorage.setItem('veh', id); refresh(); }   // the picker at the top follows
   const d = $('#vehDetail'), odo = k => k ? Math.round(toD(k)) : '';
   const info = [v.startKm || v.boughtDate ? 'Got it' + (v.startKm ? ' at ' + dTxt(v.startKm) : '') + (v.boughtDate ? ' on ' + niceDate(v.boughtDate) : '') : '',
     v.trackKm || v.trackDate ? 'tracking since' + (v.trackKm ? ' ' + dTxt(v.trackKm) : '') + (v.trackDate ? ' (' + niceDate(v.trackDate) + ')' : '') : ''].filter(Boolean).join(' · ');
@@ -1140,7 +1144,8 @@ const ownSubs = c => [...new Set(S.categories.filter(x => x.category === c && x.
 const usedBy = (c, s) => S.expenses.filter(e => e.category === c && (s === undefined || e.subcategory === s)).length;
 let catOpen = null;
 function renderCategories() {
-  const order = [...Object.keys(DB.DEFAULT_CATEGORIES), ...cats().filter(c => !isPresetCat(c)).sort((a, b) => a.localeCompare(b))].filter(c => cats().includes(c));
+  const order = [...Object.keys(DB.DEFAULT_CATEGORIES), ...cats().filter(c => !isPresetCat(c)).sort((a, b) => a.localeCompare(b))]
+    .filter(c => cats().includes(c) && !NO_SUB.includes(c));   // categories without subcategories would be a dead end here
   $('#clist').innerHTML = order.map(c => {
     const n = usedBy(c), info = [isPresetCat(c) ? '🔒 Preset' : 'Yours',
       NO_SUB.includes(c) ? 'uses the note' : plural(presetSubs(c).length + ownSubs(c).length, 'subcategory').replace('subcategorys', 'subcategories'),
@@ -1343,4 +1348,31 @@ $('#importFile').onchange = async e => {
 // ---------- Start ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 modelPicker($('#fv')); loadModels(); initTireFields(); initExplore();
+// ---------- Phone back button: step back through the app; on Home, press twice to exit ----------
+function goBack() {
+  if (!$('#modal').hidden) { dismissModal(); return true; }
+  if (!$('#vadd').hidden) { closeVehAdd(); return true; }
+  if (editing) { endEdit(); show('history'); return true; }
+  if (!$('#settings').hidden) {
+    if (!$('#vehDetail').hidden) showVehList();
+    else if (!$('#catDetail').hidden) showCatList();
+    else if (!$('#smenu').hidden) show('home');
+    else openSub('');
+    return true;
+  }
+  if ($('#home').hidden) { show('home'); return true; }
+  return false;
+}
+let exitAt = 0, toastTimer;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2000); }
+history.replaceState({ root: true }, '');
+history.pushState({ app: true }, '');
+window.addEventListener('popstate', () => {
+  if (goBack()) { history.pushState({ app: true }, ''); return; }
+  if (Date.now() - exitAt < 2000) { history.back(); return; }   // second press: leave the app
+  exitAt = Date.now(); toast('Press back again to exit'); history.pushState({ app: true }, '');
+});
+// The back bar on Settings pages sits right under the top bar
+const setHdr = () => document.documentElement.style.setProperty('--hdr', $('header').offsetHeight + 'px');
+window.addEventListener('resize', setHdr); setTimeout(setHdr, 0);
 show('home');
